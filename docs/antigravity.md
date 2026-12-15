@@ -50,3 +50,12 @@ If your environment requires a local stdio bridge:
 - **Start a project:** Ask Antigravity: `Use Praxloop start_project to build <your goal>, save .praxloop.json, and keep building and testing until the project is complete.`
 - **Resume anytime:** Use `praxloop_resume` or ask Antigravity to read `.praxloop.json` and call `get_next_step`.
 - **Audit an existing repo:** Use `praxloop_audit` with your goal and workspace files.
+
+---
+
+## Setup, Local Skills, and Multi-CLI (v1.1.0)
+
+- **Server surface:** Refresh loads **20 tools**, **4 prompts** (`praxloop_build`, `praxloop_resume`, `praxloop_audit`, `praxloop_worker`), and **5 read-only resource templates**.
+- **1-by-1 setup & local prefs:** New projects ask optional setup questions one at a time (`Deny`, `Allow`, `Always allow`, `Always deny`). Saved preferences stay locally in `~/.praxloop-prefs.json` with zero remote storage.
+- **Local rules and skills:** Optional `.praxloop-rules.md` / `.praxloop-rules.json` files are loaded during discovery when enabled. During `PHASE_0B_PREP`, Antigravity checks `.agents/skills` and `~/.gemini/antigravity/skills`.
+- **Multi-CLI workers & plan review:** Antigravity maps to the `agy` binary in the 5-CLI allowlist (`claude`, `codex`, `cursor-agent`, `agy`, `gemini`). Worker templates run `agy -p` (with `--dangerously-skip-permissions` placed before `-p` only when `cli_auto_approve` is explicitly opted in, and suppressed during read-only `PHASE_1B_PLAN_REVIEW`).

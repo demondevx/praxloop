@@ -26,7 +26,7 @@ Create `.cursor/mcp.json` in your repository root (or `~/.cursor/mcp.json` for a
 2. Go to **Tools & MCP**.
 3. Click **Add Custom MCP** (or **New MCP Server**).
 4. Paste the JSON above and save.
-5. Confirm **praxloop** connects with **13 tools** available.
+5. Confirm **praxloop** connects with **20 tools** available.
 
 ---
 
@@ -46,3 +46,12 @@ Switch Cursor Chat to **Agent** mode so Cursor can read files, run builds, and v
 ## Switching Editors Mid-Build
 
 If you started a project in Claude Code, Antigravity, or ChatGPT, drop its `.praxloop.json` file into your workspace root (or pass the `project_token` to `get_next_step`). Cursor picks up the exact active milestone, requirements, and open bugs automatically.
+
+---
+
+## Setup, Local Skills, and Multi-CLI (v1.1.0)
+
+- **1-by-1 setup & local prefs:** New projects run a 1-by-1 setup interview (`Deny`, `Allow`, `Always allow`, `Always deny`). Persistent choices stay strictly local in `~/.praxloop-prefs.json` with no remote preference storage.
+- **Local rules and skills:** Optional `.praxloop-rules.md` / `.praxloop-rules.json` files are loaded during discovery when allowed. During `PHASE_0B_PREP`, Cursor uses `.cursor/rules` and `~/.cursor/skills` for local skill discovery.
+- **Natural-language resume:** Invoke `praxloop_resume` with optional `instructions`, `use`, `skip`, `rules`, or `routing` arguments to call `control_project` before continuing.
+- **Multi-CLI workers & plan review:** Cursor maps to the `cursor-agent` binary in the 5-CLI allowlist (`claude`, `codex`, `cursor-agent`, `agy`, `gemini`). Worker commands run `cursor-agent -p` (with `--force --approve-mcps --trust` placed before `-p` only when `cli_auto_approve` is explicitly opted in, and suppressed during read-only `PHASE_1B_PLAN_REVIEW`).

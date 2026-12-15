@@ -50,3 +50,11 @@ Restart Claude Desktop after saving.
 3. Open the `live_dashboard_url` (`https://praxloop.pro/p/:viewId`) in your browser to view your plan and progress.
 
 If you later switch to a local coding editor like Claude Code, Cursor, or Antigravity, pass your `project_token` to `get_next_step` to continue the exact same build.
+
+---
+
+## Notes on Setup and Multi-CLI (v1.1.0)
+
+- **1-by-1 setup:** New projects walk through optional setup questions one at a time (`Deny`, `Allow`, `Always allow`, `Always deny`). When local file access is available, `Always allow` / `Always deny` choices save to `~/.praxloop-prefs.json` (zero remote preference storage), and local skills reside under `~/.claude/skills`.
+- **GUI-only behavior:** Because `claude_desktop` is a GUI-only client, multi-CLI child spawning and cross-CLI plan review are skipped silently and `cli_auto_approve` cannot be enabled.
+- **Mid-loop control & `v2` checks:** Pass optional `instructions`, `skip`, `rules`, or `routing` arguments to `praxloop_resume` (mapped to `control_project`). In `chat_only` mode on `v2` projects, `submit_live_verification` also validates per-requirement `req_checks` alongside `chat_verification`.

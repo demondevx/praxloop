@@ -60,3 +60,13 @@ Use the built-in prompts or ask Claude Code directly:
 
 - Praxloop asks Claude Code to save `.praxloop.json` in your project root so you can resume anytime. Add `.praxloop.json` to `.gitignore` to keep your `project_token` private.
 - Open the `live_dashboard_url` (`https://praxloop.pro/p/:viewId`) in your browser to follow milestones, requirements, bugs, and test runs live.
+
+---
+
+## Setup, Local Skills, and Multi-CLI (v1.1.0)
+
+- **Server surface:** `claude mcp list` connects to **20 tools**, **4 prompts** (`praxloop_build`, `praxloop_resume`, `praxloop_audit`, `praxloop_worker`), and **5 read-only resource templates**.
+- **1-by-1 setup & local prefs:** On a new project, Praxloop asks optional setup questions one at a time (`Deny`, `Allow`, `Always allow`, `Always deny`). Choices marked `Always allow` or `Always deny` save locally in `~/.praxloop-prefs.json` with zero remote preference storage.
+- **Local rules and skills:** Place optional rules in `.praxloop-rules.md` or `.praxloop-rules.json` (max 30 rules, 200 chars each). During `PHASE_0B_PREP`, Claude Code looks for local skills in `.claude/skills` and `~/.claude/skills`.
+- **Natural-language resume:** Pass optional `instructions`, `use`, `skip`, `rules`, or `routing` arguments to `praxloop_resume` to adjust an active build via `control_project`.
+- **Multi-CLI workers & plan review:** When multi-CLI is enabled with 2 or more allowlisted CLIs (`claude`, `codex`, `cursor-agent`, `agy`, `gemini`), Claude Code can delegate tasks with `praxloop_worker` and run optional read-only cross-CLI plan review (up to 3 rounds). Worker templates invoke `claude -p` (with `--dangerously-skip-permissions` placed before `-p` only when `cli_auto_approve` is explicitly opted in, and never during read-only plan review).

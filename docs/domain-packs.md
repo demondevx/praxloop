@@ -29,6 +29,8 @@ Every project starts with five core planning docs:
 - `MILESTONE_PLAN`: Ordered build milestones linked to requirements
 - `LIVE_TEST_PLAN`: Concrete runtime checks to run on each milestone
 
+Three additional document types are supported when applicable: `EXISTING_AUDIT` (codebase audit notes from discovery), `SKILLS_PLAN` (selected skills from `PHASE_0B_PREP`, capped at 16 KB), and `RESEARCH_BRIEF` (web research sources and takeaways from `PHASE_0B_PREP`, capped at 16 KB).
+
 Specialized project types include targeted sections:
 
 | Project Type | Additional Planning Focus |
@@ -130,3 +132,16 @@ Praxloop automatically flags common shortcuts while staying out of the way of re
 
 - **Blocked:** Unfinished comment stubs, unimplemented error throws, and skipped or empty tests.
 - **Allowed:** Normal identifiers like `TodoItem` or `createTodo`, standard HTML `<input placeholder="...">` attributes, mocks inside test files, and any wording or copy your own app needs.
+- **Custom Project Rules:** Supply inline rules or a repository `.praxloop-rules.md` / `.praxloop-rules.json` file (max 30 rules, 200 characters each) to enforce project-specific `forbidden_terms`, `required_files`, `no_em_dashes` (Unicode em/en dashes), or subjective `must` checklists.
+
+---
+
+## Verification Requirements (`v2` Workflow)
+
+New projects created via the standard `v2` flow in `v1.1.0` apply stricter verification gates (projects started with `skip_setup_questions: true` and without `setup.plan_review: true` stay on the legacy `v1` workflow):
+
+- **Build and test output:** On `local_coding_agent` and `cloud_sandbox` environments, `submit_milestone_build` requires non-empty `build_output` and `tests_output` (at least 5 characters each).
+- **Per-requirement checks (`req_checks`):** `submit_live_verification` requires one `{ req_code, passed, observed }` entry (with `observed` at least 10 characters and no duplicate codes) for every requirement linked to the active milestone, including in `chat_only` mode. `submit_final_audit` expects `req_checks` covering every requirement in the project.
+- **Visual-pack screenshots:** On visual project types (`web_saas`, `game_2d`, `game_3d`, `mobile_desktop`), non-`chat_only` clients must attach at least 1 compressed screenshot (PNG, JPEG, or WebP, max 120 KB decoded each, up to 2 per call, 4 per bug, 12 max per project; SVG is rejected) or supply `screenshot_unavailable_reason` (at least 10 characters) during `LIVE_ACTION_VERIFICATION` and `submit_final_audit`. Once a project reaches the 12-screenshot cap, the requirement is waived automatically and logged under `Skipped Steps`. Non-visual packs accept screenshots optionally.
+- **Final audit evidence:** `submit_final_audit` accepts optional `screenshots` (or `screenshot_unavailable_reason` on visual packs) and requires written `security_evidence`, `performance_evidence`, and `error_handling_evidence` (at least 15 characters each).
+- **Optional final sign-off:** When `checkpoints_mode` is `uat` or `blueprint_and_uat`, passing `submit_final_audit` pauses at `AWAITING_USER_ACCEPTANCE` until `approve_final_delivery` confirms acceptance or returns `changes_requested` to reopen the bug-fix loop.

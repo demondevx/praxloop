@@ -38,3 +38,13 @@ Praxloop separates write access from read-only progress viewing:
 - Unclaimed anonymous projects are automatically removed after **30 days** of inactivity.
 - Rate limits apply per project and per IP to prevent abuse while allowing long-running coding sessions to work without interruption.
 - All traffic to `https://praxloop.pro` and `https://praxloop.pro/mcp` is encrypted over HTTPS.
+
+---
+
+## Local Preferences, Rules, and Multi-CLI Safety
+
+- **Local-only preferences:** Setup choices saved with `Always allow` or `Always deny` stay strictly on your machine in `~/.praxloop-prefs.json` with zero remote storage.
+- **Untrusted repository rules:** `.praxloop-rules.md` and `.praxloop-rules.json` are bounded (max 32 KB raw input, 30 rules, 200 characters per rule, 8 KB serialized). Control fields such as `cli_auto_approve` are ignored, required-file paths must be safe workspace-relative paths, and repository rules can never bypass core verification gates.
+- **Explicit `cli_auto_approve` opt-in:** Unattended child-CLI flags are off by default and can only be enabled explicitly during the `cli_role_mapping` setup step or `control_project` (`action: "use"`). Adding or swapping an enabled CLI resets `cli_auto_approve` to `false` unless re-confirmed in the same call. Auto-approve flags are never emitted for GUI-only or `chat_only` clients, and are suppressed during read-only `PHASE_1B_PLAN_REVIEW` (where `codex` receives `--sandbox read-only`).
+- **Skill install confirmation:** All skill lookups and installs happen on your machine. Plain Markdown skills install locally without extra prompts; remote skills containing executable install scripts pause for explicit user confirmation.
+- **Screenshot and transport validation:** Screenshot attachments are restricted to PNG, JPEG, or WebP base64 data URLs with verified binary magic bytes (SVG is rejected), max 120 KB decoded each, up to 2 per call, and 12 max per project. The MCP endpoint is strictly stateless `POST /mcp` (`GET`, `DELETE`, and `HEAD` return `405` with `Allow: POST`).
