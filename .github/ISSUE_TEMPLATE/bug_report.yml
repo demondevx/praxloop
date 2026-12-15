@@ -1,0 +1,82 @@
+name: Bug report
+description: Report an issue with Praxloop MCP, the web portal, or a setup guide.
+title: "[Bug]: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: >
+        Do not include your private `project_token`, API keys, passwords, or secrets.
+        For security vulnerabilities, use GitHub Security Advisories or email `support@praxloop.pro`.
+
+  - type: dropdown
+    id: client
+    attributes:
+      label: Client used
+      description: Which MCP client were you using when this happened?
+      options:
+        - Claude Code
+        - Claude Desktop
+        - Cursor
+        - Antigravity
+        - ChatGPT / OpenAI
+        - Web portal (praxloop.pro)
+        - Other MCP client
+    validations:
+      required: true
+
+  - type: dropdown
+    id: project_type
+    attributes:
+      label: Project type
+      description: Which project type (domain_pack) were you building?
+      options:
+        - web_saas
+        - backend_api
+        - bot_automation
+        - game_2d
+        - game_3d
+        - mobile_desktop
+        - cli_library
+        - general
+        - Not applicable
+    validations:
+      required: false
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include the prompt, tool call, or page action that triggered the issue.
+      placeholder: |
+        1. Connected client to https://praxloop.pro/mcp
+        2. Called start_project with ...
+        3. Observed error ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What did you expect to happen?
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: What actually happened? Paste redacted error text if helpful.
+    validations:
+      required: true
+
+  - type: input
+    id: tracker_url
+    attributes:
+      label: Live progress URL (optional)
+      description: Optional read-only https://praxloop.pro/p/... link. Never paste your project_token.
+      placeholder: https://praxloop.pro/p/...
+    validations:
+      required: false

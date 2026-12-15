@@ -90,19 +90,19 @@ Verifies that the active milestone covers all of its requirements, compiles, pas
 - **Inputs:** `project_token`*, `milestone_code`*, `summary`*, `touched_files`*, `implemented_reqs`*, `build_passed`*, `typecheck_passed`*, `tests_passed`*, `build_output`, `tests_output`, `code_snippets`, `ui_copy`, `doc_texts`
 
 ### 7. `submit_live_verification`
-Records real runtime test proof for the active milestone (or re-tests a bug fix). Failures automatically open a tracked bug; passes advance to the next milestone.
+Records real runtime test proof for the active milestone (or re-tests a bug fix). Failures automatically open a tracked bug; passes advance to the next milestone. Accepts up to 2 optional compressed screenshots (`screenshots`, each `{ label, data_url }` in PNG, JPEG, or WebP format, max 120 KB) displayed on the live progress page.
 
-- **Inputs:** `project_token`*, `milestone_code`*, `bug_code`, `commands_run`, `boot_logs`, `actions_executed`, `runtime_errors_count`, `console_errors_count`, `unhandled_rejections_count`, `unexpected_http_errors_count`, `domain_proof`, `chat_verification`, `milestone_regression_verified`
+- **Inputs:** `project_token`*, `milestone_code`*, `bug_code`, `commands_run`, `boot_logs`, `actions_executed`, `runtime_errors_count`, `console_errors_count`, `unhandled_rejections_count`, `unexpected_http_errors_count`, `domain_proof`, `chat_verification`, `milestone_regression_verified`, `screenshots`
 
 ### 8. `report_bug`
-Logs a new bug during building, testing, or final audit.
+Logs a new bug during building, testing, or final audit, or reopens a finished (`PRODUCTION_COMPLETE`) project on the same progress URL for UI, graphics, or behavior changes. Accepts up to 2 optional compressed screenshots (PNG, JPEG, or WebP, max 120 KB).
 
-- **Inputs:** `project_token`*, `milestone_code`*, `severity`* (`P0` to `P3`), `title`*, `repro_steps`*, `expected_behavior`*, `actual_behavior`*
+- **Inputs:** `project_token`*, `milestone_code`*, `severity`* (`P0` to `P3`), `title`*, `repro_steps`*, `expected_behavior`*, `actual_behavior`*, `screenshots`
 
 ### 9. `submit_bug_fix`
-Records a fix for an open bug and moves it to live re-verification (bugs only close after re-verification passes). Repeated failed fixes require a concrete `root_cause_proof` explanation.
+Records a fix for an open bug and moves it to live re-verification (bugs only close after re-verification passes). Repeated failed fixes require a concrete `root_cause_proof` explanation. Accepts up to 2 optional compressed screenshots (PNG, JPEG, or WebP, max 120 KB).
 
-- **Inputs:** `project_token`*, `bug_code`*, `fix_summary`*, `changed_files`*, `root_cause_proof`, `regression_test_output`, `code_snippets`
+- **Inputs:** `project_token`*, `bug_code`*, `fix_summary`*, `changed_files`*, `root_cause_proof`, `regression_test_output`, `code_snippets`, `screenshots`
 
 ### 10. `request_credentials`
 Parks a milestone that needs external environment variables (such as API keys or bot tokens). Praxloop finishes all other milestones first before pausing for your keys.

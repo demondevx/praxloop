@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Praxloop Documentation
+    url: https://praxloop.pro/docs
+    about: Read the MCP tool reference, project types, runtime test examples, and resume guide.
+  - name: System Status
+    url: https://praxloop.pro/status
+    about: Check live operational status for the Praxloop MCP endpoint and web portal.

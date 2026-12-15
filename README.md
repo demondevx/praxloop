@@ -1,44 +1,42 @@
 <p>
-  <img src="assets/logo.svg" alt="Praxloop" width="44" height="44" />
+  <img src="assets/logo.svg" alt="Praxloop" width="56" height="56" />
 </p>
 
 # Praxloop
 
-Praxloop keeps your coding agent planning, building, testing, and fixing until your project actually runs.
+Keep your coding agent planning, building, testing, and fixing until the product actually runs.
 
-Connect your existing coding client to `https://praxloop.pro/mcp`, with no API key or signup required. Your client supplies the AI model and editor, while Praxloop structures the plan, verifies builds and real runtime tests, tracks bugs until they are fixed, and gives you a live progress page in your browser.
+<p>
+  <a href="https://registry.modelcontextprotocol.io/v0.1/servers/pro.praxloop%2Fpraxloop/versions/latest"><img src="https://img.shields.io/badge/MCP-Official%20Registry-27272a?style=flat-square&labelColor=111113" alt="MCP Official Registry" /></a>
+  <a href="https://praxloop.pro"><img src="https://img.shields.io/badge/Price-Free%20%2F%20No%20API%20Key-27272a?style=flat-square&labelColor=111113" alt="Price Free / No API Key" /></a>
+  <a href="#quickstart"><img src="https://img.shields.io/badge/Clients-Claude%2C%20Cursor%2C%20Antigravity%2C%20ChatGPT-27272a?style=flat-square&labelColor=111113" alt="Supported Clients" /></a>
+  <a href="https://praxloop.pro"><img src="https://img.shields.io/badge/Website-praxloop.pro-27272a?style=flat-square&labelColor=111113" alt="Website praxloop.pro" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-27272a?style=flat-square&labelColor=111113" alt="License MIT" /></a>
+</p>
 
----
+Praxloop is a free hosted MCP server at `https://praxloop.pro/mcp` with no API key or signup required. Your client supplies the model and editor, while Praxloop manages the plan, verifies builds and real runtime tests, tracks bugs until they are fixed, and gives you a live progress page in your browser.
 
-## Links
-
-| Surface | URL | Purpose |
-| :--- | :--- | :--- |
-| **MCP Endpoint** | `https://praxloop.pro/mcp` | Connect Claude Code, Cursor, Antigravity, Claude Desktop, or ChatGPT |
-| **Web Portal & Docs** | `https://praxloop.pro` | Client setup snippets and MCP reference (`/docs`) |
-| **Live Progress Page** | `https://praxloop.pro/p/:viewId` | Watch specs, milestones, bugs, and test results update in real time |
-| **Account Dashboard** | `https://praxloop.pro/auth`, `/dashboard` | Optional Google, GitHub, or email sign-in to save projects long-term |
-| **System Status** | `https://praxloop.pro/status` | Live availability of Praxloop services |
+<p>
+  <a href="https://praxloop.pro">
+    <img src="assets/preview.png" alt="Praxloop web portal preview" width="100%" />
+  </a>
+</p>
 
 ---
 
 ## Quickstart
 
-Add `https://praxloop.pro/mcp` to your client (no account or API key needed):
+Connect your client to `https://praxloop.pro/mcp`. No account or API key is needed to start.
 
-- [Claude Code](docs/claude-code.md)
-- [Claude Desktop](docs/claude-desktop.md)
-- [Cursor](docs/cursor.md)
-- [Antigravity](docs/antigravity.md)
-- [ChatGPT & OpenAI](docs/chatgpt.md)
-
-### Claude Code (one command)
+### Claude Code
 
 ```bash
-claude mcp add --transport http praxloop https://praxloop.pro/mcp
+claude mcp add --transport http --scope user praxloop https://praxloop.pro/mcp
 ```
 
-### Cursor / `.mcp.json`
+### Cursor
+
+Create `.cursor/mcp.json` in your repository root (or `~/.cursor/mcp.json` globally):
 
 ```json
 {
@@ -50,60 +48,120 @@ claude mcp add --transport http praxloop https://praxloop.pro/mcp
 }
 ```
 
-Once connected, run the `praxloop_build` prompt or ask your agent to start a Praxloop project for what you want to build.
+### Antigravity
 
----
-
-## How Praxloop Works
-
-### 1. Plans the full spec before coding
-
-When you start a project, your coding agent inspects your workspace for any existing code or docs. If your repo already has complete specifications, Praxloop skips straight to implementation. Otherwise, it guides your agent to write a concrete plan with numbered requirements (`REQ-001`, `REQ-002`, ...), milestones, and a test plan.
-
-### 2. Builds and runs real runtime tests
-
-For each milestone, Praxloop checks that:
-
-- Every requirement in the milestone is implemented.
-- The build, type checks, and tests pass without unfinished stubs or skipped assertions.
-- The application is launched and tested for real: checking rendered pages in a browser for web apps, frame output and controls for games, command handlers for bots, or real HTTP/CLI responses for APIs and tools.
-
-### 3. Keeps fixing until it works
-
-Whenever a runtime check fails, Praxloop opens a tracked bug and guides your agent through fixing and re-testing it live. A bug is never marked closed just because a patch was written. It only closes after live verification passes. If a fix fails repeatedly, Praxloop pushes your agent to prove the root cause or rethink the design instead of repeating the same broken patch.
-
-### 4. Smart credential pauses
-
-If a milestone needs your own API keys or bot tokens (such as a Discord token, Stripe key, or third-party secret), Praxloop works through every other milestone first and pauses only when nothing else can proceed without your environment variables. Secrets always stay on your machine and are never sent to Praxloop.
-
-### 5. Resume across chats and editors
-
-Every project writes a small `.praxloop.json` file in your workspace root:
+Add to `mcp_config.json` and click **Refresh** in the MCP Servers panel:
 
 ```json
 {
-  "project_token": "pxl_...",
-  "view_id": "...",
-  "live_dashboard_url": "https://praxloop.pro/p/...",
-  "endpoint": "https://praxloop.pro/mcp",
-  "domain_pack": "web_saas"
+  "mcpServers": {
+    "praxloop": {
+      "serverUrl": "https://praxloop.pro/mcp"
+    }
+  }
 }
 ```
 
-If a chat hits context limits or you move from Claude Code to Cursor or Antigravity, ask your agent to read `.praxloop.json` and call `get_next_step` (or run `praxloop_resume`) to continue from the exact active milestone and bug list.
+### Claude Desktop
 
-### 6. Live browser tracker and optional accounts
+Add `https://praxloop.pro/mcp` under **Settings -> Connectors -> Add custom connector**, or use `claude_desktop_config.json`:
 
-- Every project receives a private `project_token` (used by your agent) and a separate read-only link (`https://praxloop.pro/p/:viewId`) to watch progress in your browser.
-- Unsaved anonymous projects are automatically cleaned up after 30 days of inactivity.
-- Sign in at `https://praxloop.pro/auth` with **Google**, **GitHub**, or **email and password** and enter your `project_token` to keep projects saved in your dashboard.
+```json
+{
+  "mcpServers": {
+    "praxloop": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "https://praxloop.pro/mcp"]
+    }
+  }
+}
+```
+
+### ChatGPT / OpenAI
+
+Add `https://praxloop.pro/mcp` in **Settings -> Connectors** (Authentication: `None`), or pass it in the OpenAI Responses API:
+
+```json
+{
+  "type": "mcp",
+  "server_label": "praxloop",
+  "server_url": "https://praxloop.pro/mcp",
+  "require_approval": "never"
+}
+```
+
+Once connected, run the `praxloop_build` prompt or ask your agent to start a Praxloop project for your goal.
+
+---
+
+## How the Loop Works
+
+```mermaid
+flowchart LR
+  Start["Start"] --> Plan["Scan or Plan"]
+  Plan --> Build["Build"]
+  Build --> Verify["Live Verify"]
+  Verify -->|"Pass"| Done["Done"]
+  Verify -->|"Fail"| Fix["Fix & Re-verify"]
+  Fix --> Verify
+  Build -->|"Missing secret"| Pause["Pause"]
+  Pause -->|"Env vars set"| Resume["Resume"]
+  Resume --> Build
+  Done -->|"User feedback"| Reopen["report_bug"]
+  Reopen --> Fix
+```
+
+1. **Scan or Plan:** Inspects your workspace first. If complete specs already exist, Praxloop moves straight to building; otherwise it guides your agent to write requirements (`REQ-001`, `REQ-002`, etc.), milestones, and a test plan.
+2. **Build:** Checks that the active milestone implements every linked requirement, compiles cleanly, passes type checks and tests, and leaves no unfinished stubs or skipped tests.
+3. **Live Verify:** Runs the project for real and checks observed output, logs, and project-type assertions (browser DOM checks, canvas output, bot handlers, or HTTP/CLI responses).
+4. **Fix & Re-verify:** Failed checks open tracked bugs. A bug only closes after a fix passes live re-verification, and repeated failures require proving the root cause.
+5. **Pause & Resume on Secrets:** Milestones that require your own API keys or bot tokens wait until all offline milestones finish. Secrets stay strictly in your local environment.
+6. **Reopen Anytime:** After completion, call `report_bug` on the same project to request UI, graphics, or behavior changes on the same progress URL.
+
+---
+
+## What Praxloop Covers
+
+| Capability | Details |
+| :--- | :--- |
+| **8 Project Types** | Web/SaaS (`web_saas`), 2D games (`game_2d`), 3D games (`game_3d`), Discord/Telegram/Slack/WhatsApp bots (`bot_automation`), backend APIs (`backend_api`), mobile/desktop apps (`mobile_desktop`), CLI/libraries (`cli_library`), and general software (`general`). |
+| **Live Progress & Screenshots** | Every project gets a read-only URL (`https://praxloop.pro/p/:viewId`) showing specs, milestones, requirements, bugs, and verification logs. Attach optional compressed screenshots (PNG, JPEG, or WebP, max 120 KB, up to 2 per call) on milestones, bugs, and fixes. |
+| **Reopen Finished Projects** | Call `report_bug` after a project reaches `PRODUCTION_COMPLETE` to reopen the fix-and-verify loop for polish, layout fixes, or new defects without losing history. |
+| **Resume Anywhere** | Writes a small `.praxloop.json` file in your project root so you can continue after a chat reset or switch between Claude Code, Cursor, Antigravity, Claude Desktop, and ChatGPT using `get_next_step` or `praxloop_resume`. |
+| **Optional Dashboard** | Sign in at `https://praxloop.pro/auth` with Google, GitHub, or email and password, then paste your private `project_token` to save projects beyond the 30-day anonymous cleanup window. |
 
 ---
 
 ## Documentation
 
-- [MCP Tools, Prompts, and Resources](docs/tools.md)
+### Client Setup Guides
+- Claude Code: [docs/claude-code.md](docs/claude-code.md) | [praxloop.pro/for/claude-code](https://praxloop.pro/for/claude-code)
+- Cursor: [docs/cursor.md](docs/cursor.md) | [praxloop.pro/for/cursor](https://praxloop.pro/for/cursor)
+- Antigravity: [docs/antigravity.md](docs/antigravity.md) | [praxloop.pro/for/antigravity](https://praxloop.pro/for/antigravity)
+- Claude Desktop: [docs/claude-desktop.md](docs/claude-desktop.md) | [praxloop.pro/for/claude-desktop](https://praxloop.pro/for/claude-desktop)
+- ChatGPT / OpenAI: [docs/chatgpt.md](docs/chatgpt.md) | [praxloop.pro/for/chatgpt](https://praxloop.pro/for/chatgpt)
+
+### Reference & Policies
+- [MCP Tools, Prompts, and Resources](docs/tools.md) | [praxloop.pro/docs](https://praxloop.pro/docs)
 - [Project Types and Runtime Checks](docs/domain-packs.md)
-- [Security Policy](SECURITY.md)
-- [Changelog](CHANGELOG.md)
-- [Privacy Policy](https://praxloop.pro/privacy) | [Terms of Service](https://praxloop.pro/terms)
+- [Official MCP Registry (`pro.praxloop/praxloop`)](https://registry.modelcontextprotocol.io/v0.1/servers/pro.praxloop%2Fpraxloop/versions/latest)
+- [System Status](https://praxloop.pro/status) | [Privacy Policy](https://praxloop.pro/privacy) | [Terms of Service](https://praxloop.pro/terms)
+- [Contributing](CONTRIBUTING.md) | [Security Policy](SECURITY.md) | [Changelog](CHANGELOG.md)
+
+---
+
+## FAQ
+
+**Does Praxloop need an API key?**
+No. Connect directly to `https://praxloop.pro/mcp` for free. Your own coding client provides the model and executes commands locally.
+
+**Do you store my source code or API keys?**
+Praxloop only stores the specs, milestones, requirement statuses, bug notes, verification logs, and optional screenshots your client explicitly sends. Never pass API keys, passwords, or bot tokens to Praxloop; keep them strictly in your local environment and add `.praxloop.json` to `.gitignore`.
+
+**How long are anonymous projects kept?**
+Unsaved anonymous projects are removed automatically after 30 days of inactivity. Sign in at `https://praxloop.pro/auth` and claim a project with its `project_token` to keep it in your dashboard.
+
+**Where is the server source code?**
+This repository holds public documentation, setup guides, issue tracking, and reference examples for `https://praxloop.pro`. The hosted server implementation is maintained privately.
+
+Questions or deletion requests: `support@praxloop.pro`.

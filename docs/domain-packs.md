@@ -128,5 +128,5 @@ When `client_environment` is `"chat_only"`, clients without terminal access prov
 
 Praxloop automatically flags common shortcuts while staying out of the way of real code:
 
-- **Blocked:** Unfinished comment stubs, unimplemented error throws, skipped or empty tests, dummy UI filler copy, and boilerplate AI badges.
-- **Allowed:** Normal identifiers like `TodoItem` or `createTodo`, standard HTML `<input placeholder="...">` attributes, and mocks inside test files.
+- **Blocked:** Unfinished comment stubs, unimplemented error throws, and skipped or empty tests.
+- **Allowed:** Normal identifiers like `TodoItem` or `createTodo`, standard HTML `<input placeholder="...">` attributes, mocks inside test files, and any wording or copy your own app needs.

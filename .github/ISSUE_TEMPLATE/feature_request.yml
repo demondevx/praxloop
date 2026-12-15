@@ -1,0 +1,43 @@
+name: Feature request
+description: Suggest a new client guide, project-type check, or improvement to Praxloop.
+title: "[Feature]: "
+labels:
+  - enhancement
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+      description: Describe the workflow gap or friction you ran into.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed improvement
+      description: Explain how you would like this to work.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - New MCP client setup guide
+        - Project type checks
+        - Live progress tracker / dashboard
+        - MCP tools or prompts
+        - Documentation
+        - Other
+    validations:
+      required: false
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context (optional)
+      description: Add examples, links, or mockups if helpful.
+    validations:
+      required: false
