@@ -8,7 +8,7 @@ Keep your coding agent planning, building, testing, and fixing until the product
 
 <p>
   <a href="https://registry.modelcontextprotocol.io/v0.1/servers/pro.praxloop%2Fpraxloop/versions/latest"><img src="https://img.shields.io/badge/MCP-Official%20Registry-27272a?style=flat-square&labelColor=111113" alt="MCP Official Registry" /></a>
-  <a href="https://glama.ai/mcp/connectors/pro.praxloop/praxloop"><img src="https://img.shields.io/badge/Glama-Listed-27272a?style=flat-square&labelColor=111113" alt="Glama MCP Directory" /></a>
+  <a href="https://glama.ai/mcp/connectors/pro.praxloop/praxloop"><img src="https://glama.ai/mcp/connectors/pro.praxloop/praxloop/badges/score.svg" alt="Praxloop MCP connector score on Glama" width="110" height="20" /></a>
   <a href="https://praxloop.pro"><img src="https://img.shields.io/badge/Price-Free%20%2F%20No%20API%20Key-27272a?style=flat-square&labelColor=111113" alt="Price Free / No API Key" /></a>
   <a href="#quickstart"><img src="https://img.shields.io/badge/Clients-Claude%2C%20Cursor%2C%20Antigravity%2C%20ChatGPT-27272a?style=flat-square&labelColor=111113" alt="Supported Clients" /></a>
   <a href="https://praxloop.pro"><img src="https://img.shields.io/badge/Website-praxloop.pro-27272a?style=flat-square&labelColor=111113" alt="Website praxloop.pro" /></a>
