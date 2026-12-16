@@ -1,0 +1,189 @@
+# Commands Reference
+
+All terminal commands, child CLI prefixes, MCP slash commands, setup replies, and plain-English prompts for Praxloop (`v1.2.0`).
+
+For client setup files and config snippets (Cursor, Antigravity, Claude Desktop, ChatGPT), see the [Quickstart in README.md](README.md#quickstart) or [praxloop.pro/docs](https://praxloop.pro/docs). For full tool schemas, see [docs/tools.md](docs/tools.md).
+
+---
+
+## 1. Terminal Commands (Claude Code)
+
+```bash
+# Add globally (all projects)
+claude mcp add --transport http --scope user praxloop https://praxloop.pro/mcp
+
+# Add to the current project only
+claude mcp add --transport http --scope project praxloop https://praxloop.pro/mcp
+
+# List connected servers
+claude mcp list
+
+# Remove (re-run add above to refresh a cached tool list)
+claude mcp remove praxloop
+```
+
+---
+
+## 2. CLI Detection Commands
+
+Check which of the 5 supported local CLIs (`claude`, `codex`, `cursor-agent`, `agy`, `gemini`) are installed on your machine.
+
+**macOS / Linux / Git Bash:**
+```bash
+for c in claude codex cursor-agent agy gemini; do command -v "$c" && echo "$c: installed" || echo "$c: missing"; done
+```
+
+**Windows PowerShell:**
+```powershell
+foreach ($c in 'claude','codex','cursor-agent','agy','gemini') { if (Get-Command $c -ErrorAction SilentlyContinue) { "$c`: installed" } else { "$c`: missing" } }
+```
+
+**Windows Command Prompt (CMD):**
+```bat
+for %c in (claude codex cursor-agent agy gemini) do @where.exe %c >nul 2>&1 && echo %c: installed || echo %c: missing
+```
+
+---
+
+## 3. Child CLI Prefixes & Flags
+
+All flags go **before** any trailing `-p` flag so no CLI reads a flag as prompt text. The host agent builds and launches these commands automatically, or you can run them manually in a second terminal inside the same project folder.
+
+- **Host CLI (lead agent):** Full permission.
+- **Child CLI on `coding` (Programmer):** Only child-CLI role allowed to edit files, scoped to host-assigned `owned_files`.
+- **Child CLI on `research`, `docs`, `architecture`, `ui_design`, `qa_audit`:** Read-only (`touched_files: []`, auto-approve suppressed).
+
+| CLI | Label | Base Prefix | Model Flag | Opt-In `cli_auto_approve` (`coding` only) | Read-Only / Review Mode |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `claude` | Claude Code CLI | `claude -p` | `--model <name>` | `--dangerously-skip-permissions` | Auto-approve off |
+| `codex` | OpenAI Codex CLI | `codex exec` | `--model <name>` | `--full-auto` | `--sandbox read-only` (except live visual review); auto-approve off |
+| `cursor-agent` | Cursor Agent CLI | `cursor-agent -p` | `--model <name>` | `--force --approve-mcps --trust` | Auto-approve off |
+| `agy` | Antigravity CLI | `agy -p` | *(none)* | `--dangerously-skip-permissions` | Auto-approve off |
+| `gemini` | Gemini CLI | `gemini -p` | `--model <name>` | `--yolo` | Auto-approve off |
+
+**Manual worker examples (safe default, auto-approve off):**
+```bash
+claude -p "Read .praxloop.json and execute praxloop_worker for task T1 (role=coding)."
+codex exec --sandbox read-only "Read .praxloop.json and execute praxloop_worker for read-only plan review task PR-1 (role=qa_audit)."
+cursor-agent -p "Read .praxloop.json and execute praxloop_worker for task T1 (role=coding)."
+agy -p "Read .praxloop.json and execute praxloop_worker for task T1 (role=coding)."
+gemini -p "Read .praxloop.json and execute praxloop_worker for task T1 (role=research)."
+```
+
+---
+
+## 4. MCP Slash Commands (4 Prompts)
+
+- **Claude Desktop / newer Claude Code:** `/praxloop:<name>`
+- **Older Claude Code CLI:** `/mcp__praxloop__<name>`
+- **Cursor / Antigravity / ChatGPT:** pick `<name>` from the `/` or MCP Prompts menu
+
+1. **`praxloop_build`** - Start and run a full build from setup through final verification.
+   - `goal` *(required)*: What to build.
+   - `domain_pack` *(optional)*: `game_3d`, `game_2d`, `web_saas`, `bot_automation`, `backend_api`, `mobile_desktop`, `cli_library`, `general`.
+   - `client_environment` *(optional)*: `local_coding_agent`, `cloud_sandbox`, `chat_only`.
+2. **`praxloop_resume`** - Resume an existing project or apply a mid-loop change on the same tracker link.
+   - `project_token` *(optional)*: Project token (reads `.praxloop.json` if omitted).
+   - `instructions` *(optional)*: Plain-English instruction mapped to `control_project`.
+   - `use` *(optional)*: `claude`, `codex`, `cursor-agent`, `agy`, `gemini`.
+   - `skip` *(optional)*: `skills`, `research`, `prep`, `plan_review`, `visual_review`, `infinite_loop`, `uat`, `multi_cli`, `reasoning`.
+   - `rules` *(optional)*: New or updated custom rules.
+   - `routing` *(optional)*: Model routing updates by role.
+3. **`praxloop_audit`** - Audit an existing codebase, create tracked milestones and requirements, and fix defects through live checks.
+   - `goal` *(required)*: Audit scope and target quality bar.
+   - `repo_summary` *(optional)*: Short summary of files, stack, and known issues.
+4. **`praxloop_worker`** - Run a child CLI worker on one assigned task (coding, read-only role, plan review, visual review, or loop improvement).
+   - `task_code` *(optional)*: Specific task code to claim.
+   - `worker_name` *(optional)*: Worker name for lease tracking.
+
+---
+
+## 5. Setup Interview Replies (11 Steps)
+
+Asked 1-by-1 on a new project (never re-asked on resume, bug fixes, or `new_cycle`).
+
+| Step | `question_id` | When Shown | Input | Valid Replies |
+| :--- | :--- | :--- | :--- | :--- |
+| 1 | `github_skills` | Always | 4-choice | `Deny`, `Allow`, `Always allow`, `Always deny` (modes: `none`, `installed_only`, `github_and_installed`) |
+| 2 | `deep_research` | Always | 4-choice | `Deny`, `Allow`, `Always allow`, `Always deny` (depths: `none`, `standard`, `deep`) |
+| 3 | `multi_cli` | Always | 4-choice | `Deny`, `Allow`, `Always allow`, `Always deny` |
+| 4 | `require_reasoning` | Always | 4-choice | `Deny`, `Allow`, `Always allow`, `Always deny` |
+| 5 | `user_rules` | Always | 4-choice | `Deny`, `Allow`, `Always allow`, `Always deny` |
+| 5b | `user_rules_input` | After allowing step 5 | Plain text | Type rules to add, numbers to remove, `keep as is`, or `none` |
+| 6 | `checkpoints` | Always | 4-choice | `Deny`, `Allow`, `Always allow`, `Always deny` (modes: `none`, `uat`, `blueprint_and_uat`) |
+| 7 | `cli_role_mapping` | When `multi_cli` is allowed | 4-choice | `Deny`, `Allow`, `Always allow`, `Always deny` (runs local CLI detection) |
+| 7b | `cli_role_assignment` | When 2+ CLIs are detected | Plain text | Assign each role (`coding` = programmer, other 5 = read-only), or `use default`; state auto-approve on or off (default off) |
+| 8 | `plan_review` | When 2+ CLIs are enabled | 4-choice | `Deny`, `Allow`, `Always allow`, `Always deny` (up to 3 read-only rounds) |
+| Last | `infinite_loop` | Always last | 4-choice | `Deny`, `Allow`, `Always allow`, `Always deny` (off by default) |
+
+---
+
+## 6. Mid-Loop Control Actions (`control_project`)
+
+During the initial setup interview, only `pause` and `continue` are allowed. Core build, live verification, bug-fix, and final audit gates cannot be skipped.
+
+| Action | Allowed Options / Values | Example Plain-English Prompt |
+| :--- | :--- | :--- |
+| `pause` | `reason` (optional) | `"Pause this Praxloop project because I want to review changes first."` |
+| `continue` | *(none)* | `"Continue this Praxloop project from where it stopped."` |
+| `skip` | `skills`, `research`, `prep`, `plan_review`, `visual_review`, `infinite_loop`, `uat`, `multi_cli`, `reasoning` | `"In Praxloop, skip visual_review and uat for this project."` / `"Stop Infinite Loop and finish cleanly."` |
+| `use` | `visual_review`, `infinite_loop`, `plan_review` *(non-GUI/non-chat only)*; `detected_clis`, `enabled_clis`, `cli_role_mapping`, `cli_auto_approve` | `"In Praxloop, use claude and codex, enable plan_review, and map codex to qa_audit."` |
+| `update_rules` | `rules` (up to 30; kinds: `forbidden_terms`, `required_files`, `no_em_dashes`, `subjective`), `replace_rules` (`true`/`false`) | `"Update Praxloop rules to add: keep 60 FPS and never use em dashes."` |
+| `update_routing` | `model_routing` (role to model name) | `"Update Praxloop model routing for the architecture and coding roles."` |
+| `set_checkpoints` | `none`, `uat`, `blueprint_and_uat` | `"Set Praxloop checkpoints to uat so it pauses before marking done."` |
+| `reset_task_lease` | `task_code` | `"Reset the Praxloop task lease for task T2 because that worker stalled."` |
+| `new_cycle` | `goal_update`, `reason`, `rescan` (`true`/`false`) | `"Start a new Praxloop cycle on this finished project for RC2 to polish the HUD and lighting, keeping the same project tracker."` |
+
+---
+
+## 7. Plain-English Prompts for All 22 Tools
+
+Praxloop drives most of these automatically once a project starts. Use any prompt below to trigger a step directly.
+
+### Start, Setup & Control
+1. **`start_project`** - `"Use Praxloop to start building a playable 2D arcade game in this folder (domain_pack: game_2d)."` *(To start a brand-new project in an already-tracked folder: `"Forget the old run, rename .praxloop.json to .praxloop-old.json, and start a brand-new Praxloop project here."`)*
+2. **`submit_setup`** - Reply `Allow`, `Deny`, `Always allow`, or `Always deny` (or plain text on steps 5b and 7b).
+3. **`control_project`** - Use any of the 9 prompts in Section 6 above.
+4. **`get_next_step`** - `"Call Praxloop get_next_step and continue until the project is complete."`
+5. **`get_project_report`** - `"Call Praxloop get_project_report and summarize milestones, open bugs, and current phase."`
+
+### Discovery, Prep & Blueprint
+6. **`submit_discovery`** - `"Scan this folder and submit Praxloop discovery with any existing documentation."`
+7. **`submit_prep`** *(actions: `propose_skills`, `complete_prep`; `web_access_status`: `full`, `no_reddit`, `none`)* - `"Run Praxloop prep: propose relevant skills, install approved Markdown skills locally, finish web research, and complete prep."`
+8. **`submit_blueprint`** - `"Write the specs, measurable requirements, and milestones, then call Praxloop submit_blueprint."`
+9. **`approve_blueprint`** *(`approved`: `true`/`false`)* - `"Approve the Praxloop blueprint so building can begin."` / `"Reject the blueprint and split M2 into backend and UI."`
+
+### Build, Live Check & Visual Review
+10. **`submit_milestone_build`** - `"Build the active milestone, run real build, typecheck, and tests, then call Praxloop submit_milestone_build."`
+11. **`submit_live_verification`** - `"Run the project for real, check every requirement on the active milestone, and call Praxloop submit_live_verification."`
+12. **`submit_visual_review`** - `"Run the Praxloop visual review: launch the app or game, capture burst screenshots, inspect them with your vision, score graphics if it is a game, and call submit_visual_review."`
+
+### Bugs & Reopening
+13. **`report_bug`** *(`severity`: `P0`, `P1`, `P2`, `P3`; also reopens finished projects on the same link)* - `"Report a P1 bug in Praxloop: the start button clips off-screen on mobile."`
+14. **`submit_bug_fix`** - `"Fix BUG-001, verify the regression test passes, and call Praxloop submit_bug_fix."`
+
+### Credentials Pause & Resume
+15. **`request_credentials`** - `"When a milestone needs DISCORD_TOKEN, call Praxloop request_credentials and finish offline milestones first."`
+16. **`confirm_credentials_ready`** - `"I added DISCORD_TOKEN locally. Call Praxloop confirm_credentials_ready and resume."` *(Never paste secret values in chat.)*
+
+### Final Audit, Sign-Off & Loop Improvements
+17. **`submit_final_audit`** - `"Run the security, performance, error-handling, and end-to-end audit and call Praxloop submit_final_audit."`
+18. **`approve_final_delivery`** *(`approved`: `true`/`false`)* - `"I tested the project and approve final delivery in Praxloop."` / `"Request changes to fix the mute button."`
+19. **`submit_loop_improvement`** *(categories: `graphics`, `design`, `skins_assets`, `messages_ux`, `error_handling`, `functions_logic`, `performance`, `security`, `tests`)* - `"Run the Loop Improvements pass within project scope, keep loop screenshots in .praxloop/loop-evidences/, and call submit_loop_improvement."`
+
+### Multi-CLI Tasks & Workers
+20. **`assign_tasks`** - `"Split the active milestone into separate tasks with owned_files and call Praxloop assign_tasks."`
+21. **`claim_next_task`** *(actions: `list`, `claim`, `heartbeat`, `release`)* - `"List all Praxloop tasks and workers."` / `"Claim the next open task."` / `"Send a lease heartbeat."` / `"Release my claimed task."`
+22. **`submit_task_result`** *(`status`: `DONE` or `BLOCKED`; read-only roles must pass `touched_files: []`)* - `"Submit my completed Praxloop task result with touched_files and a short summary."`
+
+---
+
+## 8. Read-Only Resource URIs (5)
+
+Ask your agent: *"Read the Praxloop state (or docs, bugs, traceability, tasks) resource for this project."*
+
+- `praxloop://project/{token}/state` - Current phase, loop status, metrics, and setup state.
+- `praxloop://project/{token}/docs` - Saved project documents (`PRD`, `TRD`, `ARCHITECTURE`, `GDD`, `MILESTONE_PLAN`, `LIVE_TEST_PLAN`, `EXISTING_AUDIT`, `SKILLS_PLAN`, `RESEARCH_BRIEF`).
+- `praxloop://project/{token}/bugs` - Open and closed bugs with severity and fix status.
+- `praxloop://project/{token}/traceability` - Requirements mapped to milestones and verification results.
+- `praxloop://project/{token}/tasks` - Multi-CLI task board, registered workers, and active leases.

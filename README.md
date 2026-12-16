@@ -171,6 +171,7 @@ flowchart LR
 - ChatGPT / OpenAI: [docs/chatgpt.md](docs/chatgpt.md) | [praxloop.pro/for/chatgpt](https://praxloop.pro/for/chatgpt)
 
 ### Reference & Policies
+- [Commands Reference](commands.md) | [praxloop.pro/docs/commands](https://praxloop.pro/docs/commands)
 - [MCP Tools, Prompts, and Resources](docs/tools.md) | [praxloop.pro/docs](https://praxloop.pro/docs)
 - [Project Types and Runtime Checks](docs/domain-packs.md)
 - [Official MCP Registry (`pro.praxloop/praxloop`)](https://registry.modelcontextprotocol.io/v0.1/servers/pro.praxloop%2Fpraxloop/versions/latest)
