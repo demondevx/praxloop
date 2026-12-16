@@ -1,6 +1,6 @@
 # MCP Reference
 
-Praxloop exposes **20 tools**, **4 prompts**, and **5 read-only resource templates** at `https://praxloop.pro/mcp` (MCP server `v1.1.0`).
+Praxloop exposes **22 tools**, **4 prompts**, and **5 read-only resource templates** at `https://praxloop.pro/mcp` (MCP server `v1.2.0`).
 
 The endpoint uses stateless remote HTTP over `POST /mcp` (`Content-Type: application/json`, max 1 MB request body, max 10 JSON-RPC requests per batch). `GET`, `DELETE`, and `HEAD` requests to `/mcp` return `405` with `Allow: POST`. Every tool declares a `title`, MCP `annotations` (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`), parameter descriptions, and an `outputSchema`.
 
@@ -54,17 +54,17 @@ If your client calls a tool out of order or leaves out a required field, Praxloo
 
 ### MCP Tool Annotations
 
-All 20 tools set `destructiveHint: false` and `openWorldHint: false`, and declare a compact `outputSchema` matching the 14 top-level fields of `LoopEnvelope` (`project_token`, `live_dashboard_url`, `phase`, `loop_status`, `completion_percent`, `next_required_tool`, `stop_forbidden_reason`, `mandatory_directive`, `state_snapshot`, `accepted`, `recovery`, `gate_violations`, `pending_credentials`, `data`):
+All 22 tools set `destructiveHint: false` and `openWorldHint: false`, and declare a compact `outputSchema` matching the 14 top-level fields of `LoopEnvelope` (`project_token`, `live_dashboard_url`, `phase`, `loop_status`, `completion_percent`, `next_required_tool`, `stop_forbidden_reason`, `mandatory_directive`, `state_snapshot`, `accepted`, `recovery`, `gate_violations`, `pending_credentials`, `data`):
 
 | Group | `readOnlyHint` | `idempotentHint` | Tools |
 | :--- | :--- | :--- | :--- |
 | Read-only (2) | `true` | `true` | `get_next_step`, `get_project_report` |
 | Idempotent write (6) | `false` | `true` | `submit_setup`, `control_project`, `approve_blueprint`, `approve_final_delivery`, `request_credentials`, `confirm_credentials_ready` |
-| Non-idempotent write (12) | `false` | `false` | `start_project`, `submit_discovery`, `submit_blueprint`, `submit_prep`, `submit_milestone_build`, `submit_live_verification`, `report_bug`, `submit_bug_fix`, `submit_final_audit`, `assign_tasks`, `claim_next_task`, `submit_task_result` |
+| Non-idempotent write (14) | `false` | `false` | `start_project`, `submit_discovery`, `submit_blueprint`, `submit_prep`, `submit_milestone_build`, `submit_live_verification`, `report_bug`, `submit_bug_fix`, `submit_visual_review`, `submit_loop_improvement`, `submit_final_audit`, `assign_tasks`, `claim_next_task`, `submit_task_result` |
 
 ---
 
-## Tools (20)
+## Tools (22)
 
 Fields marked with `*` are required.
 
@@ -85,14 +85,14 @@ Creates a new project and returns a private `project_token` plus a read-only bro
   - `model_routing` (optional): Preferred model identifier per agent role
 
 ### 2. `submit_setup`
-Records the user's reply to the single active 1-by-1 setup question in order while the project is in `AWAITING_USER_SETUP` (clients must pause and wait for the user's reply before submitting), returning `prefs_write_instruction` for `~/.praxloop-prefs.json` whenever `always_allow` or `always_deny` is chosen.
+Records the user's reply to the single active 1-by-1 setup question in order while the project is in `AWAITING_USER_SETUP` (clients must pause and wait for the user's reply before submitting), returning `prefs_write_instruction` for `~/.praxloop-prefs.json` whenever `always_allow` or `always_deny` is chosen on a choice question. Plain-text follow-up confirmations (`user_rules_input` and `cli_role_assignment`, `input_mode: "free_text"`) omit the 4-button widget, default `decision` to `"allow"` if omitted, and are never written as separate decision keys in `~/.praxloop-prefs.json`.
 
-- **Inputs:** `project_token`*, `question_id`* (`github_skills` | `deep_research` | `multi_cli` | `require_reasoning` | `user_rules` | `checkpoints` | `cli_role_mapping` | `plan_review`), `decision`* (`allow` | `always_allow` | `deny` | `always_deny`), `skills_mode` (`none` | `installed_only` | `github_and_installed`), `research_depth` (`none` | `standard` | `deep`), `checkpoints_mode` (`none` | `uat` | `blueprint_and_uat`), `rules`, `load_repo_rules`, `detected_clis`, `enabled_clis`, `cli_role_mapping`, `role_mapping`, `model_routing`, `cli_auto_approve`
+- **Inputs:** `project_token`*, `question_id`* (`github_skills` | `deep_research` | `multi_cli` | `require_reasoning` | `user_rules` | `user_rules_input` | `checkpoints` | `cli_role_mapping` | `cli_role_assignment` | `plan_review` | `infinite_loop`), `decision` (`allow` | `always_allow` | `deny` | `always_deny`; required for choice questions, optional for `user_rules_input` and `cli_role_assignment`), `skills_mode` (`none` | `installed_only` | `github_and_installed`), `research_depth` (`none` | `standard` | `deep`), `checkpoints_mode` (`none` | `uat` | `blueprint_and_uat`), `rules`, `load_repo_rules`, `remove_rule_indices` (1-based integers `1..30`), `replace_rules`, `user_confirmed_rules`, `user_confirmed_roles`, `detected_clis`, `enabled_clis`, `cli_role_mapping`, `role_mapping`, `model_routing`, `cli_auto_approve`
 
 ### 3. `control_project`
-Updates an active project mid-loop. During `AWAITING_USER_SETUP`, only `pause` and `continue` are accepted so setup completes 1-by-1 via `submit_setup`. Core verification steps (live verification, bug-fix loops, and final audit) cannot be skipped.
+Updates an active project mid-loop, or starts a follow-up improvement cycle on the same `project_token` and `view_id` via `action: "new_cycle"`. During `AWAITING_USER_SETUP`, only `pause` and `continue` are accepted so setup completes 1-by-1 via `submit_setup`. Core verification steps (live verification, bug-fix loops, and final audit) cannot be skipped.
 
-- **Inputs:** `project_token`*, `action`* (`continue` | `pause` | `skip` | `use` | `update_rules` | `update_routing` | `set_checkpoints` | `reset_task_lease`), `features`, `reason`, `detected_clis`, `enabled_clis`, `cli_role_mapping`, `cli_auto_approve`, `user_rules`, `rules`, `replace_rules`, `model_routing`, `checkpoints_mode` (`none` | `uat` | `blueprint_and_uat`), `task_code`
+- **Inputs:** `project_token`*, `action`* (`continue` | `pause` | `skip` | `use` | `update_rules` | `update_routing` | `set_checkpoints` | `reset_task_lease` | `new_cycle`), `features` (`skills`, `research`, `prep`, `plan_review`, `visual_review`, `infinite_loop`, `uat`, `multi_cli`, `reasoning` for `skip`; `plan_review`, `visual_review`, `infinite_loop` for `use`), `reason`, `goal_update` (for `new_cycle`), `rescan` (boolean for `new_cycle`, starts at `PHASE_0_DISCOVERY` when `true` instead of `PHASE_1_BLUEPRINT`), `detected_clis`, `enabled_clis`, `cli_role_mapping`, `cli_auto_approve`, `user_rules`, `rules`, `replace_rules`, `model_routing`, `checkpoints_mode` (`none` | `uat` | `blueprint_and_uat`), `task_code`
 
 ### 4. `submit_discovery`
 Records what already exists in your workspace. If complete specs already exist, Praxloop jumps straight into building; otherwise it moves to preparation (if enabled) or planning.
@@ -125,19 +125,19 @@ Verifies that the active milestone covers all of its requirements, compiles, pas
 - **Inputs:** `project_token`*, `milestone_code`*, `summary`*, `touched_files`*, `implemented_reqs`*, `build_passed`*, `typecheck_passed`*, `tests_passed`*, `build_output`, `tests_output`, `code_snippets`, `ui_copy`, `doc_texts`, `reasoning`, `rule_compliance`
 
 ### 10. `submit_live_verification`
-Records real runtime test proof for the active milestone (or re-tests a bug fix). Failures automatically open a tracked bug; passes advance to the next milestone. Accepts up to 2 optional compressed screenshots (`screenshots`, each `{ label, data_url }` in PNG, JPEG, or WebP format, max 120 KB, 12 max per project) displayed on the live progress page. On `v2` projects, validates per-requirement `req_checks`, and requires at least 1 screenshot or `screenshot_unavailable_reason` (at least 10 characters) on non-`chat_only` visual packs until the 12-screenshot cap is reached.
+Records real runtime test proof for the active milestone (or re-tests a bug fix). Failures automatically open a tracked bug; passes advance to the next milestone, `PHASE_2B_VISUAL_REVIEW` (on enabled `v2` visual and bot packs), or `PHASE_3_FINAL_AUDIT`. In Cycle 1, accepts up to 2 optional compressed screenshots (`screenshots`, each `{ label, data_url }` in PNG, JPEG, or WebP format, max 120 KB, 12 max per project) or `local_evidence_paths` under `.praxloop/visual-review/` or `.praxloop/loop-evidences/`. On `v2` projects, validates per-requirement `req_checks`, and requires at least 1 screenshot, `local_evidence_paths`, or `screenshot_unavailable_reason` (at least 10 characters) on non-`chat_only` visual packs until the 12-screenshot cap is reached. During Infinite Loop Cycle 2+, base64 `screenshots` are rejected and `local_evidence_paths` under `.praxloop/loop-evidences/` are required on visual packs.
 
-- **Inputs:** `project_token`*, `milestone_code`*, `bug_code`, `screenshots`, `screenshot_unavailable_reason`, `commands_run`, `boot_logs`, `actions_executed`, `runtime_errors_count`, `console_errors_count`, `unhandled_rejections_count`, `unexpected_http_errors_count`, `domain_proof`, `chat_verification`, `milestone_regression_verified`, `req_checks`
+- **Inputs:** `project_token`*, `milestone_code`*, `bug_code`, `screenshots`, `local_evidence_paths`, `screenshot_unavailable_reason`, `commands_run`, `boot_logs`, `actions_executed`, `runtime_errors_count`, `console_errors_count`, `unhandled_rejections_count`, `unexpected_http_errors_count`, `domain_proof`, `chat_verification`, `milestone_regression_verified`, `req_checks`
 
 ### 11. `report_bug`
-Logs a new bug during building, testing, or final audit, or reopens a finished (`PRODUCTION_COMPLETE`) project on the same progress URL for UI, graphics, or behavior changes. Accepts up to 2 optional compressed screenshots (PNG, JPEG, or WebP, max 120 KB, 4 max per bug, 12 max per project).
+Logs a new bug during building, testing, or final audit, or reopens a finished (`PRODUCTION_COMPLETE`) project on the same progress URL for UI, graphics, or behavior changes. In Cycle 1, accepts up to 2 optional compressed screenshots (PNG, JPEG, or WebP, max 120 KB, 4 max per bug, 12 max per project) and optional `local_evidence_paths`. During Infinite Loop Cycle 2+, use `local_evidence_paths` under `.praxloop/loop-evidences/` instead of base64 `screenshots`.
 
-- **Inputs:** `project_token`*, `milestone_code`*, `severity`* (`P0` to `P3`), `title`*, `repro_steps`*, `expected_behavior`*, `actual_behavior`*, `screenshots`
+- **Inputs:** `project_token`*, `milestone_code`*, `severity`* (`P0` to `P3`), `title`*, `repro_steps`*, `expected_behavior`*, `actual_behavior`*, `screenshots`, `local_evidence_paths`
 
 ### 12. `submit_bug_fix`
-Records a fix for an open bug and moves it to live re-verification (bugs only close after re-verification passes). Repeated failed fixes require a concrete `root_cause_proof` explanation (at least 30 characters). Accepts up to 2 optional compressed screenshots (PNG, JPEG, or WebP, max 120 KB, 4 max per bug, 12 max per project).
+Records a fix for an open bug and moves it to live re-verification (bugs only close after re-verification passes). Repeated failed fixes require a concrete `root_cause_proof` explanation (at least 30 characters). Accepts optional `screenshots` in Cycle 1 (PNG, JPEG, or WebP, max 120 KB, 4 max per bug, 12 max per project) and optional `local_evidence_paths` (required instead of base64 `screenshots` during Infinite Loop Cycle 2+).
 
-- **Inputs:** `project_token`*, `bug_code`*, `fix_summary`*, `changed_files`*, `root_cause_proof`, `regression_test_output`, `code_snippets`, `screenshots`, `reasoning`, `rule_compliance`
+- **Inputs:** `project_token`*, `bug_code`*, `fix_summary`*, `changed_files`*, `root_cause_proof`, `regression_test_output`, `code_snippets`, `screenshots`, `local_evidence_paths`, `reasoning`, `rule_compliance`
 
 ### 13. `request_credentials`
 Parks a milestone that needs external environment variables (such as API keys or bot tokens). Praxloop finishes all other milestones first before pausing for your keys.
@@ -149,33 +149,43 @@ Resumes a parked milestone once you have configured the requested environment va
 
 - **Inputs:** `project_token`*, `configured_env_vars`*, `notes`
 
-### 15. `submit_final_audit`
-Runs end-to-end checks across security, performance, error handling, and full-app runtime testing before marking the project complete (or entering `AWAITING_USER_ACCEPTANCE` when UAT checkpoints are enabled). On `v2` projects, requires written `security_evidence`, `performance_evidence`, and `error_handling_evidence` (at least 15 characters each), per-requirement `req_checks` in `e2e_live_verification`, and at least 1 screenshot or `screenshot_unavailable_reason` (at least 10 characters) on non-`chat_only` visual packs until the 12-screenshot cap is reached.
+### 15. `submit_visual_review`
+Submits real-time visual and runtime inspection results during `PHASE_2B_VISUAL_REVIEW` after all milestones pass. Requires real execution (`browser`, `native_executable`, or `bot`, or an explicit `unverified_no_display` reason of at least 20 characters when no display exists), vision-inspected local screenshot paths (`inspected_files`) under `.praxloop/visual-review/` (or `.praxloop/loop-evidences/` during Loop Improvements), per-file `what_was_seen` observations, and 7 integer `game_graphics_scores` (`1..10`) for `game_2d` and `game_3d`. Dispatches read-only reviewer CLIs when multi-CLI is enabled, creates polish milestones on `changes_requested` (up to 3 rounds), or advances to `PHASE_3_FINAL_AUDIT`.
 
-- **Inputs:** `project_token`*, `summary`*, `security_checked`*, `performance_checked`*, `error_handling_checked`*, `e2e_live_verification`*, `code_snippets`, `ui_copy`, `screenshots`, `screenshot_unavailable_reason`, `security_evidence`, `performance_evidence`, `error_handling_evidence`, `reasoning`, `rule_compliance`
+- **Inputs:** `project_token`*, `telemetry`* (`runtime_kind`, `rendered_real_output`, `frames_captured_count`, `timestamps_changed_count`, `pixel_diff_verified`, `distinct_color_or_element_check`, `console_or_runtime_errors_count`, `crash_or_hang_detected`, plus pack-specific `layout_overflow_checked` / `overflow_detected` / `broken_assets_count`, `fps_or_frame_metric` / `game_graphics_scores` / `game_graphics_defects_checked`, or `bot_checks`), `inspected_files`*, `what_was_seen`*, `verdict`* (`approved` | `changes_requested`), `issues`*, `summary`*, `unverified_reason`, `screenshots` (Cycle 1 optional preview only; rejected in Loop Improvements), `reasoning`
 
-### 16. `approve_final_delivery`
-Records final user acceptance sign-off during `AWAITING_USER_ACCEPTANCE`. `approved: true` moves the project to `PRODUCTION_COMPLETE`; `approved: false` requires non-empty `changes_requested` and reopens the bug-fix loop.
+### 16. `submit_loop_improvement`
+Submits an in-scope Loop Improvements proposal during `PHASE_4_LOOP_IMPROVEMENT` when Infinite Loop is active. Rejects base64 `screenshots`, validates workspace-relative `local_evidence_paths` under `.praxloop/loop-evidences/`, verifies project boundaries (rejecting unrequested external paid services or API keys), optionally dispatches read-only reviewer CLIs, and appends Cycle `N` milestones (`C{N}-M1`, `C{N}-REQ-001+`) on the same tracker to re-enter `PHASE_2_MILESTONE_BUILD`.
+
+- **Inputs:** `project_token`*, `summary`* (>= 20 chars), `items`* (1 to 10 items with `title`, `category`, `priority`, `target_files`, `description`, `acceptance_criteria`, optional `source_cli`), `in_scope_confirmation`* (`true`), `regression_check_summary`* (>= 15 chars), `out_of_scope_rejected_ideas`, `local_evidence_paths`, `screenshots` (rejected)
+
+### 17. `submit_final_audit`
+Runs end-to-end checks across security, performance, error handling, and full-app runtime testing before marking the project complete, entering `AWAITING_USER_ACCEPTANCE` when UAT checkpoints are enabled, or entering `PHASE_4_LOOP_IMPROVEMENT` when `infinite_loop` is enabled. On `v2` projects, requires written `security_evidence`, `performance_evidence`, and `error_handling_evidence` (at least 15 characters each), per-requirement `req_checks` in `e2e_live_verification`, and at least 1 screenshot, `local_evidence_paths`, or `screenshot_unavailable_reason` (at least 10 characters) on non-`chat_only` visual packs (using `.praxloop/loop-evidences/` `local_evidence_paths` only during Infinite Loop Cycle 2+).
+
+- **Inputs:** `project_token`*, `summary`*, `security_checked`*, `performance_checked`*, `error_handling_checked`*, `e2e_live_verification`*, `code_snippets`, `ui_copy`, `screenshots`, `local_evidence_paths`, `screenshot_unavailable_reason`, `security_evidence`, `performance_evidence`, `error_handling_evidence`, `reasoning`, `rule_compliance`
+
+### 18. `approve_final_delivery`
+Records final user acceptance sign-off during `AWAITING_USER_ACCEPTANCE`. `approved: true` moves the project to `PRODUCTION_COMPLETE`; `approved: false` requires non-empty `changes_requested` and reopens the bug-fix loop. When `infinite_loop` is enabled, returns a recovery hint pointing to `control_project` `action: "skip"` with `features: ["infinite_loop"]` if the user wants to stop and finalize.
 
 - **Inputs:** `project_token`*, `approved`* (`true` or `false`), `notes`, `changes_requested`, `milestone_code`
 
-### 17. `assign_tasks`
+### 19. `assign_tasks`
 Creates or replaces disjoint milestone tasks on the multi-CLI task board (allowed during `PHASE_2_MILESTONE_BUILD`, `LIVE_ACTION_VERIFICATION`, `BUG_FIX_LOOP`, and `PHASE_3_FINAL_AUDIT`).
 
 - **Inputs:** `project_token`*, `milestone_code`*, `tasks`*
 
-### 18. `claim_next_task`
-Registers a worker and performs `claim`, `heartbeat`, `release`, or `list` on the task board with atomic expiring leases (default 15 minutes; `lease_ttl_ms` clamped to 60,000-3,600,000 ms).
+### 20. `claim_next_task`
+Registers a worker and performs `claim`, `heartbeat`, `release`, or `list` on the task board with atomic expiring leases (default 15 minutes; `lease_ttl_ms` clamped to 60,000-3,600,000 ms). During review phases (`PHASE_1B_PLAN_REVIEW`, `PHASE_2B_VISUAL_REVIEW`, `PHASE_4_LOOP_IMPROVEMENT`), requires an explicit enabled reviewer `cli_binary`, ignores `allow_any_cli`, and blocks the lead client from claiming its own review task.
 
 - **Inputs:** `project_token`*, `action`* (`claim` | `heartbeat` | `release` | `list`), `worker_name`*, `client_name`, `cli_binary` (`claude` | `codex` | `cursor-agent` | `agy` | `gemini`), `model_name`, `roles`, `milestone_code`, `task_code`, `allow_any_cli`, `lease_ttl_ms`
 
-### 19. `submit_task_result`
-Completes (`DONE`) or marks blocked (`BLOCKED`) a claimed task. Milestone tasks validate `touched_files` against `owned_files` (unless `allow_out_of_scope: true`) and optionally fall back to the lead (`fallback_to_lead: true`). Read-only `PHASE_1B_PLAN_REVIEW` tasks require `touched_files: []`, `review_verdict` (`approved` | `changes_requested`), and at least 1 non-empty `review_issues` entry when requesting changes.
+### 21. `submit_task_result`
+Completes (`DONE`) or marks blocked (`BLOCKED`) a claimed task. Role-based permissions apply across all phases: the host CLI keeps full permission, child CLIs assigned to `coding` (Programmer) may edit files inside `owned_files` (unless `allow_out_of_scope: true`), and all other child-CLI roles (`research`, `docs`, `architecture`, `ui_design`, `qa_audit`) plus all read-only review tasks (`__PLAN_REVIEW__`, `__VISUAL_REVIEW__`, `__LOOP_IMPROVEMENT__`) enforce `touched_files: []` and reject `allow_out_of_scope: true`. Plan review tasks require `review_verdict` and `review_issues`; visual review tasks accept `visual_issues`, `local_evidence_paths`, `vision_unavailable`, and `live_run_unavailable_reason`; loop improvement review tasks accept `additional_improvements` and `local_evidence_paths`.
 
-- **Inputs:** `project_token`*, `task_code`*, `worker_name`*, `status`* (`DONE` | `BLOCKED`), `result_summary`*, `touched_files`*, `reasoning`, `allow_out_of_scope`, `fallback_to_lead`, `review_verdict`, `review_issues`
+- **Inputs:** `project_token`*, `task_code`*, `worker_name`*, `status`* (`DONE` | `BLOCKED`), `result_summary`*, `touched_files`*, `reasoning`, `allow_out_of_scope`, `fallback_to_lead`, `review_verdict`, `review_issues`, `visual_issues`, `additional_improvements`, `local_evidence_paths`, `vision_unavailable`, `live_run_unavailable_reason`
 
-### 20. `get_project_report`
-Read-only summary of all milestones, requirements, bugs, and your live progress page URL.
+### 22. `get_project_report`
+Read-only summary of all milestones, requirements, bugs, visual review rounds, loop improvement cycles, local bug evidences, workers, tasks, and your live progress page URL.
 
 - **Inputs:** `project_token`*
 
@@ -185,10 +195,10 @@ Read-only summary of all milestones, requirements, bugs, and your live progress 
 
 | Prompt | Arguments | Purpose |
 | :--- | :--- | :--- |
-| `praxloop_build` | `goal`*, `domain_pack`, `client_environment` | Start a new end-to-end build from setup and plan to working software. |
-| `praxloop_resume` | `project_token`, `instructions`, `use`, `skip`, `rules`, `routing` | Read `.praxloop.json` (or use a token), apply optional natural-language or structured adjustments via `control_project`, and resume where you left off. |
-| `praxloop_audit` | `goal`*, `repo_summary` | Review an existing repository for missing requirements, bugs, and runtime checks. |
-| `praxloop_worker` | `task_code`, `worker_name` | Claim and run one disjoint milestone task (or read-only `__PLAN_REVIEW__` task) as a child CLI worker, then report via `submit_task_result`. |
+| `praxloop_build` | `goal`*, `domain_pack`, `client_environment` | Start a new end-to-end build from setup and discovery through blueprint, milestone builds, live verification, visual review, final audit, and optional Infinite Loop improvements. |
+| `praxloop_resume` | `project_token`, `instructions`, `use`, `skip`, `rules`, `routing` | Read `.praxloop.json` (or use a token), apply optional natural-language or structured adjustments (including `new_cycle`) via `control_project`, and resume where you left off. |
+| `praxloop_audit` | `goal`*, `repo_summary` | Review an existing repository for missing requirements, bugs, runtime checks, and visual review. |
+| `praxloop_worker` | `task_code`, `worker_name` | Claim and run one disjoint `coding` milestone task or read-only specialist/review task (`__PLAN_REVIEW__`, `__VISUAL_REVIEW__`, `__LOOP_IMPROVEMENT__`) as a child CLI worker, then report via `submit_task_result`. |
 
 ---
 
@@ -196,31 +206,31 @@ Read-only summary of all milestones, requirements, bugs, and your live progress 
 
 | URI Template | Contents |
 | :--- | :--- |
-| `praxloop://project/{token}/state` | Current phase, active milestone, setup status, worker/task counts, plan review state, and project snapshot |
+| `praxloop://project/{token}/state` | Current phase, active milestone, setup status, `improvement_cycle`, `infinite_loop`, `visual_review_status`, worker/task counts, review states, and project snapshot |
 | `praxloop://project/{token}/docs` | Saved planning and prep documents (`PRD`, `TRD`, `ARCHITECTURE`, `GDD`, `MILESTONE_PLAN`, `LIVE_TEST_PLAN`, `EXISTING_AUDIT`, `SKILLS_PLAN`, `RESEARCH_BRIEF`) |
 | `praxloop://project/{token}/bugs` | Open and resolved bug records |
 | `praxloop://project/{token}/traceability` | Milestones, requirements, and verification status |
-| `praxloop://project/{token}/tasks` | Registered workers, task board entries, owned file scopes, lease expiry timestamps, and plan review state |
+| `praxloop://project/{token}/tasks` | Registered workers, task board entries, owned file scopes, lease expiry timestamps, and `plan_review` / `visual_review` / `loop_improvement` states |
 
 ---
 
 ## Setup Interview and Local Preferences (`AWAITING_USER_SETUP`)
 
-On a new project's initial `start_project` call (never on resume, bug fixes, or reopen), Praxloop asks 6 core optional questions one at a time:
+On a new project's initial `start_project` call (never on resume, bug fixes, or reopen), Praxloop asks 7 core questions one at a time, plus up to 4 conditional follow-up steps:
 
 1. `github_skills` (`none`, `installed_only`, `github_and_installed`)
 2. `deep_research` (`none`, `standard`, `deep`)
 3. `multi_cli` (enable or disable local multi-CLI orchestration)
 4. `require_reasoning` (require structured `reasoning` on key submissions)
 5. `user_rules` (load `.praxloop-rules.md` / `.praxloop-rules.json` or inline rules)
-6. `checkpoints` (`none`, `uat`, `blueprint_and_uat`)
+6. *(Conditional `input_mode: "free_text"`)* `user_rules_input`: asked in plain text whenever `user_rules` is answered `allow` or `always_allow` interactively. Displays existing rules numbered to add, remove by 1-based index (`remove_rule_indices`), `keep as is`, or enter `none`.
+7. `checkpoints` (`none`, `uat`, `blueprint_and_uat`)
+8. *(Conditional when `multi_cli` is enabled)* `cli_role_mapping`: detect installed CLIs, submit `detected_clis` / `enabled_clis`, map roles, and confirm `cli_auto_approve` (defaults to `false`). If 0 CLIs are detected, setup falls back cleanly to single-agent mode.
+9. *(Conditional `input_mode: "free_text"` when `multi_cli` is allowed with 2 or more enabled CLIs)* `cli_role_assignment`: asked in plain text listing detected CLIs and all 6 roles labeled with permissions (`coding` as Programmer/write-enabled vs read-only roles) plus `cli_auto_approve` confirmation.
+10. *(Conditional when `multi_cli` is enabled, `cli_role_mapping` was not denied, and 2 or more CLIs are enabled)* `plan_review`: cross-CLI blueprint review (max 3 rounds).
+11. *(Always last)* `infinite_loop`: defaults strictly to `false` and includes the disclaimer: *Enabling Infinite Loop allows the agent to continuously improve and iterate on the project without automatically stopping. The process will continue until manually interrupted by the user and may consume a significant number of tokens and resources. Note: Praxloop will never stop the loop on its own, but your host app (such as Claude, Cursor, or Codex) may still pause if you hit your plan's rate limit or a chat's context limit; resuming or saying "continue" will pick up right where it left off.*
 
-Two conditional steps appear when `multi_cli` is enabled:
-
-7. `cli_role_mapping`: detect installed CLIs, submit `detected_clis` / `enabled_clis`, map roles, and confirm `cli_auto_approve` (defaults to `false`). If 0 CLIs are detected, setup falls back cleanly to single-agent mode.
-8. `plan_review`: asked only when `multi_cli` is enabled, `cli_role_mapping` was not denied, and 2 or more CLIs are detected/enabled.
-
-Every question offers 4 options: `Deny` (`deny`), `Allow` (`allow`), `Always allow` (`always_allow`), and `Always deny` (`always_deny`). Choosing `Always allow` or `Always deny` returns a local `prefs_write_instruction` (`merge_patch`) saved in `~/.praxloop-prefs.json` (including saved `detected_clis`, `enabled_clis`, role mappings, and model routing when persisted). No login is required, and zero preference files are stored remotely.
+Choice questions offer 4 options: `Deny` (`deny`), `Allow` (`allow`), `Always allow` (`always_allow`), and `Always deny` (`always_deny`). Choosing `Always allow` or `Always deny` returns a local `prefs_write_instruction` (`merge_patch`) saved in `~/.praxloop-prefs.json` (including saved `detected_clis`, `enabled_clis`, role mappings, and model routing when persisted). Plain-text follow-up confirmations (`user_rules_input`, `cli_role_assignment`) omit the 4-button widget and never write separate decision keys to `~/.praxloop-prefs.json`. No login is required, and zero preference files are stored remotely.
 
 ---
 
@@ -229,12 +239,13 @@ Every question offers 4 options: `Deny` (`deny`), `Allow` (`allow`), `Always all
 | Action | Behavior |
 | :--- | :--- |
 | `pause` / `continue` | Pause or resume the project (optional `reason` on `pause`). |
-| `skip` | Skip one or more of the 7 optional features only: `skills`, `research`, `prep`, `plan_review`, `uat`, `multi_cli`, `reasoning`. Requests to skip live verification, bug-fix loops, or final audit are rejected with `GATE_REJECTED`. |
-| `use` | Configure allowlisted CLIs (`detected_clis`, `enabled_clis`, `cli_role_mapping`, optional explicit `cli_auto_approve`) and enable `plan_review` via `features` (when not `chat_only` or GUI-only). Adding or swapping a CLI resets `cli_auto_approve` to `false` unless `cli_auto_approve: true` is passed in the same call. |
+| `skip` | Skip one or more of the 9 optional features only: `skills`, `research`, `prep`, `plan_review`, `visual_review`, `infinite_loop`, `uat`, `multi_cli`, `reasoning`. Requests to skip live verification, bug-fix loops, or final audit are rejected with `GATE_REJECTED`. |
+| `use` | Configure allowlisted CLIs (`detected_clis`, `enabled_clis`, `cli_role_mapping`, optional explicit `cli_auto_approve`) and enable `plan_review`, `visual_review`, or `infinite_loop` via `features` (when not `chat_only` or GUI-only). Adding or swapping a CLI resets `cli_auto_approve` to `false` unless `cli_auto_approve: true` is passed in the same call. |
+| `new_cycle` | Start Cycle `N+1` on a completed, UAT-waiting, or paused project with zero open bugs while keeping the exact same `project_token`, `view_id`, and `.praxloop.json`. Supports optional `goal_update`, `reason`, and `rescan` (`true` enters `PHASE_0_DISCOVERY`; default enters `PHASE_1_BLUEPRINT`) and preserves prior `PASSED` milestones and `LIVE_VERIFIED` requirements. |
 | `update_rules` | Merge `user_rules` / `rules` (or replace existing rules when `replace_rules: true`). |
 | `update_routing` | Update `model_routing` by agent role (`research`, `docs`, `architecture`, `coding`, `ui_design`, `qa_audit`). |
 | `set_checkpoints` | Set `checkpoints_mode` to `none`, `uat`, or `blueprint_and_uat`. |
-| `reset_task_lease` | Release a `CLAIMED` task by `task_code` (clears `preferred_cli` for fallback on milestone tasks, or marks the reviewer skipped during `PHASE_1B_PLAN_REVIEW`). |
+| `reset_task_lease` | Release a `CLAIMED` task by `task_code` (clears `preferred_cli` for fallback on milestone tasks, or marks the reviewer skipped during `PHASE_1B_PLAN_REVIEW`, `PHASE_2B_VISUAL_REVIEW`, or `PHASE_4_LOOP_IMPROVEMENT`). |
 
 ---
 
@@ -275,20 +286,32 @@ When `plan_review` is enabled and 2 or more allowlisted CLIs are enabled (and th
 
 Every supported phase includes `mandatory_directive.delegation_plan` with `execution_mode` (`parallel_subagents`, `sequential_roles`, or `multi_cli_workers`) and disjoint `owned_files_guidance` across roles (`research`, `docs`, `architecture`, `coding`, `ui_design`, `qa_audit`).
 
-### Allowlisted CLIs (5)
+### Allowlisted CLIs (5) & Role-Based Permissions
 
 GUI-only clients (`claude_desktop`, `chatgpt`) are skipped silently for multi-CLI execution. Flags are always placed before `-p` so no CLI parses a flag as the prompt argument.
 
-| CLI | Detection (POSIX / PowerShell / CMD) | Command Prefix | Opt-In `cli_auto_approve` Flags | Model Flag | Read-Only Plan Review |
+Permissions follow the **role** assigned to the task:
+- **Host CLI (lead agent):** Always keeps full permission.
+- **Child CLI on `coding` (Programmer):** The only child-CLI role allowed to edit files, scoped to host-assigned `owned_files` (`cli_auto_approve` flags apply only when explicitly opted in).
+- **Child CLI on any other role (`research`, `docs`, `architecture`, `ui_design`, `qa_audit`) or any review mode (`plan_review`, `visual_review`, `loop_improvement`):** Strictly read-only (`touched_files: []` enforced server-side, `allow_out_of_scope: true` rejected, `cli_auto_approve` suppressed). Codex uses `--sandbox read-only` on all non-`coding` tasks except during live `PHASE_2B_VISUAL_REVIEW` execution so it can launch a local browser or executable without modifying code files.
+
+| CLI | Detection (POSIX / PowerShell / CMD) | Command Prefix | Opt-In `cli_auto_approve` Flags (`coding` only) | Model Flag | Read-Only Roles & Reviews |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `claude` | `command -v claude` / `Get-Command claude -ErrorAction SilentlyContinue` / `where.exe claude` | `claude -p` | `--dangerously-skip-permissions` | `--model` | Auto-approve suppressed |
-| `codex` | `command -v codex` / `Get-Command codex -ErrorAction SilentlyContinue` / `where.exe codex` | `codex exec` | `--full-auto` | `--model` | `--sandbox read-only` (auto-approve suppressed) |
+| `codex` | `command -v codex` / `Get-Command codex -ErrorAction SilentlyContinue` / `where.exe codex` | `codex exec` | `--full-auto` | `--model` | `--sandbox read-only` (except live `visual_review`; auto-approve suppressed) |
 | `cursor-agent` | `command -v cursor-agent` / `Get-Command cursor-agent -ErrorAction SilentlyContinue` / `where.exe cursor-agent` | `cursor-agent -p` | `--force --approve-mcps --trust` | `--model` | Auto-approve suppressed |
 | `agy` | `command -v agy` / `Get-Command agy -ErrorAction SilentlyContinue` / `where.exe agy` | `agy -p` | `--dangerously-skip-permissions` | Not emitted | Auto-approve suppressed |
 | `gemini` | `command -v gemini` / `Get-Command gemini -ErrorAction SilentlyContinue` / `where.exe gemini` | `gemini -p` | `--yolo` | `--model` | Auto-approve suppressed |
 
 ### Safety and Lease Behavior
 
-- **Explicit `cli_auto_approve`:** Off (`false`) by default. Can only be enabled during `cli_role_mapping` or `control_project` (`action: "use"`). Resets to `false` if a new CLI is added inline or via `control_project` without passing `cli_auto_approve: true`. Never emitted during read-only `PHASE_1B_PLAN_REVIEW`.
+- **Explicit `cli_auto_approve`:** Off (`false`) by default. Can only be enabled during `cli_role_mapping`, `cli_role_assignment`, or `control_project` (`action: "use"`). Resets to `false` if a new CLI is added inline or via `control_project` without passing `cli_auto_approve: true`. Never emitted during read-only roles or review phases.
 - **Atomic expiring leases:** Default lease TTL is **15 minutes** (`900,000` ms), configurable via `lease_ttl_ms` between 1 and 60 minutes (`60,000` to `3,600,000` ms). Workers extend leases with `claim_next_task` (`action: "heartbeat"`), release early with `action: "release"`, or report `status: "BLOCKED"` (`fallback_to_lead: true` on milestone tasks). Expired leases are reaped automatically, and leads can call `control_project` (`action: "reset_task_lease"`).
-- **Project caps:** Up to `50` registered workers and `300` tasks per project.
+- **Project caps & pruning:** Up to `50` registered workers, `300` tasks, and `200` bugs per project. During Infinite Loop or Cycle 2+, Praxloop automatically prunes oldest `DONE` tasks (keeping up to `250`) and oldest `CLOSED` bugs (keeping up to `160`) so long loops do not stall on row caps.
+
+---
+
+## Visual Review (`PHASE_2B_VISUAL_REVIEW`) & Loop Improvements (`PHASE_4_LOOP_IMPROVEMENT`)
+
+- **Real-Time Visual Review:** Runs right before `PHASE_3_FINAL_AUDIT` on `v2` visual and bot packs (`game_2d`, `game_3d`, `web_saas`, `mobile_desktop`, `bot_automation`). Local burst screenshots stay in `.praxloop/visual-review/round-N/` (or `.praxloop/loop-evidences/cycle-N/visual-round-R/` in Cycle 2+), and up to 3 rounds run with optional read-only reviewer CLIs (`__VISUAL_REVIEW__`). Displayless cloud sandboxes submit `runtime_kind: "unverified_no_display"` with an explicit `unverified_reason` (>= 20 chars) and advance with a warning instead of falsifying approval.
+- **Loop Improvements (Infinite Loop):** When `infinite_loop` is enabled, passing `PHASE_3_FINAL_AUDIT` enters `PHASE_4_LOOP_IMPROVEMENT` instead of user acceptance or completion. `submit_loop_improvement` validates 1 to 10 in-scope items, dispatches optional read-only reviewer CLIs (`__LOOP_IMPROVEMENT__`), appends Cycle `N` milestones (`C{N}-M1`, `C{N}-REQ-001+`), and rejects base64 `screenshots` in favor of safe workspace-relative `local_evidence_paths` under `.praxloop/loop-evidences/`.

@@ -2,6 +2,23 @@
 
 All notable updates to Praxloop are listed here.
 
+## [1.4.0] - 2026-12-16
+
+Documents MCP server `v1.2.0` (GitHub tag/release `v1.2.0` and Official MCP Registry `1.2.0`).
+
+### Added
+- **Real-Time Visual Review (`PHASE_2B_VISUAL_REVIEW`, `submit_visual_review`):** Added a visual and runtime quality gate before `PHASE_3_FINAL_AUDIT` on `v2` visual and bot project types (`web_saas`, `game_2d`, `game_3d`, `mobile_desktop`, `bot_automation`). Agents run the real browser, native executable, or live bot, store full-resolution burst frames locally under `.praxloop/visual-review/round-N/` (or `.praxloop/loop-evidences/cycle-N/visual-round-R/` during Loop Improvements), verify motion/pixel updates and zero runtime errors, score 2D/3D game graphics across 7 categories (`1..10`), and run up to 3 rounds with optional read-only reviewer CLIs (or fall back honestly to `unverified_no_display` on displayless sandboxes).
+- **Infinite Loop & Loop Improvements (`PHASE_4_LOOP_IMPROVEMENT`, `submit_loop_improvement`):** Added `infinite_loop` as the final 1-by-1 setup question (default `false`, with rate-limit and context-limit disclaimer). When enabled, passing `PHASE_3_FINAL_AUDIT` enters `PHASE_4_LOOP_IMPROVEMENT`, audits strictly within project boundaries (with optional read-only reviewer CLI additions), appends `C{N}-M1` milestones and `C{N}-REQ-001+` requirements on the same `project_token` and `view_id`, and automatically prunes oldest `DONE` tasks and `CLOSED` bugs from finished cycles.
+- **Local-Only Loop Improvement Evidences (`.praxloop/loop-evidences/`):** While all Cycle 1 base64 screenshot flows remain unchanged, `submit_loop_improvement` and Cycle 2+ Infinite Loop calls reject base64 `screenshots` and accept validated workspace-relative `local_evidence_paths` under `.praxloop/loop-evidences/` instead.
+- **Two-Step Setup Confirmations (`user_rules_input`, `cli_role_assignment`):** Added plain-text follow-up turns (`input_mode: "free_text"`) in `AWAITING_USER_SETUP` whenever a user allows `user_rules` interactively (numbered list to add, remove by 1-based index, `keep as is`, or `none`) or allows `cli_role_mapping` with 2 or more detected CLIs (labeling `coding` as Programmer vs read-only roles, with explicit `cli_auto_approve` opt-in).
+- **Follow-Up Cycles (`control_project` `action: "new_cycle"`):** Added `new_cycle` with optional `goal_update` and `rescan` so follow-up enhancement cycles keep the exact same `project_token`, `view_id`, and single 5-field `.praxloop.json` while preserving prior `PASSED` milestones and `LIVE_VERIFIED` requirements.
+- **Public Project Lookup (`/p/`) & Upgraded Live Tracker (`/p/:viewId`):** Added the `View Project` navigation link and `/p/` lookup page accepting a raw `view_id` or full `/p/<view_id>` URL (with a warning when a private `pxl_` token is pasted). Upgraded `/p/:viewId` with 5 tabs (`Overview`, `Activity & Logs`, `Docs & Setup`, `Workers & Tasks`, `Bugs`), 5-stage progress bar, Active Agents strip with role permissions, safe rendered Markdown specs with a `Raw` toggle, Visual Review rounds, Loop Improvements local file-path chips with Copy buttons, and throttled live auto-refresh while keeping all existing sections intact.
+
+### Changed
+- **Expanded MCP Surface (`v1.2.0`):** Grew from 20 to 22 tools (`submit_visual_review` and `submit_loop_improvement`), updated `control_project` (`new_cycle`, plus `visual_review` and `infinite_loop` in `skip`/`use`), added `local_evidence_paths` across runtime, bug, and audit tools, and updated `praxloop://project/{token}/state` and `praxloop://project/{token}/tasks`.
+- **Role-Based Child CLI Permissions:** The host CLI keeps full permission, child CLIs assigned to `coding` (Programmer) may edit only host-assigned `owned_files`, and all other child-CLI roles (`research`, `docs`, `architecture`, `ui_design`, `qa_audit`) plus all review tasks (`__PLAN_REVIEW__`, `__VISUAL_REVIEW__`, `__LOOP_IMPROVEMENT__`) are strictly read-only (`touched_files: []` enforced server-side, `cli_auto_approve` suppressed, Codex `--sandbox read-only` except during live `PHASE_2B_VISUAL_REVIEW` execution).
+- **Single `.praxloop.json` & Anchor Rules:** Standardized on one flat 5-field `.praxloop.json` (plus `.praxloop-old.json` backup only when explicitly starting a separate project in the same directory) and printing `live_dashboard_url` in chat after `start_project` and after setup completion.
+
 ## [1.3.1] - 2026-12-16
 
 ### Fixed

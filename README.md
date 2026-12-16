@@ -9,9 +9,8 @@ Keep your coding agent planning, building, testing, and fixing until the product
 <p>
   <a href="https://registry.modelcontextprotocol.io/v0.1/servers/pro.praxloop%2Fpraxloop/versions/latest"><img src="https://img.shields.io/badge/MCP-Official%20Registry-27272a?style=flat-square&labelColor=111113" alt="MCP Official Registry" /></a>
   <a href="https://glama.ai/mcp/connectors/pro.praxloop/praxloop"><img src="https://glama.ai/mcp/connectors/pro.praxloop/praxloop/badges/score.svg" alt="Praxloop MCP connector score on Glama" width="110" height="20" /></a>
-  <a href="https://praxloop.pro"><img src="https://img.shields.io/badge/Price-Free%20%2F%20No%20API%20Key-27272a?style=flat-square&labelColor=111113" alt="Price Free / No API Key" /></a>
-  <a href="#quickstart"><img src="https://img.shields.io/badge/Clients-Claude%2C%20Cursor%2C%20Antigravity%2C%20ChatGPT-27272a?style=flat-square&labelColor=111113" alt="Supported Clients" /></a>
-  <a href="https://praxloop.pro"><img src="https://img.shields.io/badge/Website-praxloop.pro-27272a?style=flat-square&labelColor=111113" alt="Website praxloop.pro" /></a>
+  <a href="https://mcpservers.org/servers/demondevx/praxloop"><img src="https://mcpservers.org/badge.svg" alt="Praxloop on mcpservers.org" /></a>
+  <a href="https://mcptry.com/servers/pro.praxloop/praxloop"><img src="https://mcptry.com/badge/pro.praxloop/praxloop" alt="Praxloop on mcptry" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-27272a?style=flat-square&labelColor=111113" alt="License MIT" /></a>
 </p>
 
@@ -99,7 +98,7 @@ Once connected, run the `praxloop_build` prompt or ask your agent to start a Pra
 
 ```mermaid
 flowchart LR
-  Start["Start"] --> Setup["Setup (optional 1-by-1)"]
+  Start["Start"] --> Setup["Setup (1-by-1 + confirmations + infinite_loop)"]
   Setup --> Plan["Scan or Plan"]
   Plan -.->|"Optional"| Prep["Prep (Skills & Research)"]
   Prep -.-> Blueprint["Blueprint"]
@@ -109,17 +108,23 @@ flowchart LR
   Review -.->|"Approved"| Build["Build"]
   Blueprint --> Build
   Build --> Verify["Live Verify"]
-  Verify -->|"Pass"| Audit["Final Audit"]
-  Audit -.->|"Optional UAT"| UAT["User Sign-Off"]
-  UAT -.-> Done["Done"]
-  Audit --> Done
   Verify -->|"Fail"| Fix["Fix & Re-verify"]
   Fix --> Verify
+  Verify -->|"All passed (v2 visual/bot)"| Visual["Visual Review (max 3 rounds)"]
+  Visual -->|"Changes requested"| Build
+  Visual -->|"Approved / max rounds / unverified"| Audit["Final Audit"]
+  Verify -->|"All passed (v1 / non-visual)"| Audit
+  Audit -.->|"Optional UAT (infinite_loop = false)"| UAT["User Sign-Off"]
+  UAT -.-> Done["Done"]
+  Audit -->|"infinite_loop = false"| Done
+  Audit -->|"infinite_loop = true"| LoopImp["Loop Improvements (PHASE_4_LOOP_IMPROVEMENT)"]
+  LoopImp -->|"Append C(N)-M1 milestones"| Build
   Build -->|"Missing secret"| Pause["Pause"]
   Pause -->|"Env vars set"| Resume["Resume"]
   Resume --> Build
   Done -->|"User feedback"| Reopen["report_bug"]
   Reopen --> Fix
+  Done -.->|"control_project new_cycle (same view_id)"| Blueprint
 ```
 
 1. **Scan or Plan:** Inspects your workspace first. If complete specs already exist, Praxloop moves straight to building; otherwise it guides your agent to write requirements (`REQ-001`, `REQ-002`, etc.), milestones, and a test plan.
@@ -129,13 +134,15 @@ flowchart LR
 5. **Pause & Resume on Secrets:** Milestones that require your own API keys or bot tokens wait until all offline milestones finish. Secrets stay strictly in your local environment.
 6. **Reopen Anytime:** After completion, call `report_bug` on the same project to request UI, graphics, or behavior changes on the same progress URL.
 
-### Optional Stages & Controls (v1.1.0)
+### Optional Stages & Controls (v1.1.0 - v1.2.0)
 
-- **1-by-1 Initial Setup (`AWAITING_USER_SETUP`):** Asked only on a new project's initial prompt (never on resume, bug fixes, or reopen). Choose `Deny`, `Allow`, `Always allow`, or `Always deny` per question. `Always allow` and `Always deny` are written locally to `~/.praxloop-prefs.json` with no login and zero remote preference storage. When multi-CLI is enabled, setup adds a `cli_role_mapping` step, plus a `plan_review` step when 2 or more CLIs are available.
+- **1-by-1 Initial Setup (`AWAITING_USER_SETUP`):** Asked only on a new project's initial prompt (never on resume, bug fixes, or reopen). Choose `Deny`, `Allow`, `Always allow`, or `Always deny` per question. `Always allow` and `Always deny` are written locally to `~/.praxloop-prefs.json` with no login and zero remote preference storage. When `user_rules` is allowed interactively, setup adds a plain-text `user_rules_input` confirmation step (add, remove by number, `keep as is`, or `none`). When multi-CLI is enabled, setup adds `cli_role_mapping`, a plain-text `cli_role_assignment` confirmation step (when 2 or more CLIs are available, marking `coding` as Programmer vs read-only roles and choosing `cli_auto_approve`), and `plan_review`. The final setup question is `infinite_loop` (default `false`).
 - **Prep Phase (`PHASE_0B_PREP`):** Runs strictly on your machine via `submit_prep`. Supports 2-step local and GitHub skill discovery (Praxloop ranks candidates and picks up to 5; plain Markdown skills install locally automatically, while skills with executable install scripts pause for confirmation) and host-browser research across articles, docs, and Reddit (unavailable web or Reddit access is skipped silently and logged under `Skipped Steps`).
 - **Cross-CLI Plan Review (`PHASE_1B_PLAN_REVIEW`):** Optional read-only blueprint review after planning for up to 3 rounds (`CLI 1 -> CLI 2 -> CLI 3 if available -> back to CLI 1`, up to 2 reviewers distinct from the lead CLI). Exits early when all responding reviewers approve, stops at round 3 with remaining notes kept, skips blocked or expired reviewers automatically, and skips silently when fewer than 2 CLIs are enabled.
-- **Mid-Loop Control (`control_project`):** Adjust an active project at any point (directly or via natural-language `praxloop_resume` instructions) to pause, continue, update rules or model routing, change checkpoints, reset a task lease, configure CLIs, enable `plan_review`, or skip any of the 7 optional features (`skills`, `research`, `prep`, `plan_review`, `uat`, `multi_cli`, `reasoning`). Live verification, bug-fix loops, and final audit cannot be skipped.
-- **Optional Final Sign-Off (`AWAITING_USER_ACCEPTANCE`):** When UAT checkpoints are enabled (`uat` or `blueprint_and_uat`), passing the final audit pauses for `approve_final_delivery` so you can accept the build or request changes that reopen the bug-fix loop.
+- **Real-Time Visual Review (`PHASE_2B_VISUAL_REVIEW`):** Runs right before `PHASE_3_FINAL_AUDIT` on `v2` visual and bot projects (`web_saas`, `game_2d`, `game_3d`, `mobile_desktop`, `bot_automation`) via `submit_visual_review`. Agents launch the real browser, native executable, or live bot, inspect local burst screenshots under `.praxloop/visual-review/round-N/` (or `.praxloop/loop-evidences/cycle-N/visual-round-R/` in Cycle 2+), score 2D/3D game graphics across 7 categories (`1..10`), and run up to 3 rounds with optional read-only reviewer CLIs. Displayless cloud sandboxes fall back honestly to `unverified_no_display` with an explicit reason (never `approved`).
+- **Loop Improvements / Infinite Loop (`PHASE_4_LOOP_IMPROVEMENT`):** Optional continuous-improvement mode asked last in setup (default `false`). Disclaimer: *Enabling Infinite Loop allows the agent to continuously improve and iterate on the project without automatically stopping. The process will continue until manually interrupted by the user and may consume a significant number of tokens and resources. Note: Praxloop will never stop the loop on its own, but your host app (such as Claude, Cursor, or Codex) may still pause if you hit your plan's rate limit or a chat's context limit; resuming or saying "continue" will pick up right where it left off.* When enabled, passing `PHASE_3_FINAL_AUDIT` skips UAT and `PRODUCTION_COMPLETE`, enters `PHASE_4_LOOP_IMPROVEMENT` (`submit_loop_improvement`), audits strictly inside project boundaries, appends `C{N}-M1` milestones on the same `project_token` and `view_id`, and prunes oldest `DONE` tasks and `CLOSED` bugs from prior cycles.
+- **Mid-Loop Control (`control_project`):** Adjust an active project at any point (directly or via natural-language `praxloop_resume` instructions) to pause, continue, start a follow-up cycle on the same `view_id` (`action: "new_cycle"` with optional `goal_update` and `rescan`), update rules or model routing, change checkpoints, reset a task lease, configure CLIs, enable `plan_review`, `visual_review`, or `infinite_loop`, or skip any of the 9 optional features (`skills`, `research`, `prep`, `plan_review`, `visual_review`, `infinite_loop`, `uat`, `multi_cli`, `reasoning`). Live verification, bug-fix loops, and final audit cannot be skipped.
+- **Optional Final Sign-Off (`AWAITING_USER_ACCEPTANCE`):** When UAT checkpoints are enabled (`uat` or `blueprint_and_uat`) and `infinite_loop` is off, passing the final audit pauses for `approve_final_delivery` so you can accept the build or request changes that reopen the bug-fix loop.
 
 ---
 
@@ -144,13 +151,13 @@ flowchart LR
 | Capability | Details |
 | :--- | :--- |
 | **8 Project Types** | Web/SaaS (`web_saas`), 2D games (`game_2d`), 3D games (`game_3d`), Discord/Telegram/Slack/WhatsApp bots (`bot_automation`), backend APIs (`backend_api`), mobile/desktop apps (`mobile_desktop`), CLI/libraries (`cli_library`), and general software (`general`). |
-| **Live Progress & Screenshots** | Every project gets a read-only URL (`https://praxloop.pro/p/:viewId`) showing specs, milestones, requirements, bugs, and verification logs. Attach optional compressed screenshots (PNG, JPEG, or WebP, max 120 KB each, up to 2 per call, 12 max per project) on milestones, bugs, fixes, and final audit. On `v2` visual packs (`web_saas`, `game_2d`, `game_3d`, `mobile_desktop`), non-chat clients must include at least 1 screenshot or a `screenshot_unavailable_reason` (at least 10 characters) on live verification and final audit until the 12-screenshot cap is reached. |
-| **Reopen Finished Projects** | Call `report_bug` after a project reaches `PRODUCTION_COMPLETE` to reopen the fix-and-verify loop for polish, layout fixes, or new defects without losing history. |
-| **Resume Anywhere** | Writes a small `.praxloop.json` file in your project root so you can continue after a chat reset or switch between Claude Code, Cursor, Antigravity, Claude Desktop, and ChatGPT using `get_next_step` or `praxloop_resume`. |
+| **Live Progress & Screenshots** | Every project gets a read-only URL (`https://praxloop.pro/p/:viewId`) with 5 organized tabs (`Overview`, `Activity & Logs`, `Docs & Setup`, `Workers & Tasks`, `Bugs`), rendered Markdown specs, live auto-refresh, and a public lookup page at `https://praxloop.pro/p/`. In Cycle 1, attach optional compressed screenshots (PNG, JPEG, or WebP, max 120 KB each, up to 2 per call, 12 max per project) on milestones, bugs, fixes, visual review, and final audit (on `v2` visual packs, non-chat clients include at least 1 screenshot, `local_evidence_paths`, or `screenshot_unavailable_reason` of at least 10 characters). For Loop Improvements (`PHASE_4_LOOP_IMPROVEMENT` and Infinite Loop Cycle 2+), screenshots are saved locally under `.praxloop/loop-evidences/` and only safe workspace-relative paths (`local_evidence_paths`) are stored and displayed. |
+| **Reopen & Follow-Up Cycles** | Call `report_bug` after `PRODUCTION_COMPLETE` to reopen the fix-and-verify loop for polish or defects, or call `control_project` (`action: "new_cycle"`) to plan a new enhancement cycle on the same `project_token` and `view_id`. |
+| **Resume Anywhere** | Writes a single flat 5-field `.praxloop.json` (`project_token`, `view_id`, `live_dashboard_url`, `endpoint`, `domain_pack`) in your project root (with `.praxloop.json`, `.praxloop-old.json`, and `.praxloop/` added to `.gitignore`) so you can continue after a chat reset or switch between Claude Code, Cursor, Antigravity, Claude Desktop, and ChatGPT using `get_next_step` or `praxloop_resume`. Only rename `.praxloop.json` to `.praxloop-old.json` when explicitly starting a separate project in the same directory. |
 | **Optional Dashboard** | Sign in at `https://praxloop.pro/auth` with Google, GitHub, or email and password, then paste your private `project_token` to save projects beyond the 30-day anonymous cleanup window. |
 | **User Rules & Reasoning** | Add up to 30 custom rules (200 chars each) inline or via `.praxloop-rules.md` / `.praxloop-rules.json` (objective checks for forbidden terms, required files, and no Unicode em/en dashes, plus subjective `must` checklists). Optionally require structured `reasoning` (`why_this_approach`, `alternatives_considered`, `tradeoffs`). |
 | **Tighter `v2` Verification** | Requires non-empty `build_output` and `tests_output` on local/sandbox builds, per-requirement `req_checks` on live verification and final audit, and written `security_evidence`, `performance_evidence`, and `error_handling_evidence` on `submit_final_audit`. |
-| **Multi-CLI Task Board** | Coordinates disjoint tasks across 5 allowlisted local CLIs (`claude`, `codex`, `cursor-agent`, `agy`, `gemini`) with `assign_tasks`, `claim_next_task`, `submit_task_result`, `praxloop_worker`, `praxloop://project/{token}/tasks`, explicit opt-in `cli_auto_approve` (off by default), and atomic 15-minute expiring leases with fallback. GUI-only clients (`claude_desktop`, `chatgpt`) are skipped silently. |
+| **Multi-CLI Task Board & Role Permissions** | Coordinates disjoint tasks across 5 allowlisted local CLIs (`claude`, `codex`, `cursor-agent`, `agy`, `gemini`) with `assign_tasks`, `claim_next_task`, `submit_task_result`, `praxloop_worker`, `praxloop://project/{token}/tasks`, explicit opt-in `cli_auto_approve` (off by default), and atomic 15-minute expiring leases with fallback. The host CLI always keeps full permission; only child CLIs assigned to `coding` (Programmer) may edit host-assigned `owned_files`, while `research`, `docs`, `architecture`, `ui_design`, `qa_audit`, and all review tasks (`__PLAN_REVIEW__`, `__VISUAL_REVIEW__`, `__LOOP_IMPROVEMENT__`) are strictly read-only (`touched_files: []`). GUI-only clients (`claude_desktop`, `chatgpt`) are skipped silently. |
 
 ---
 
@@ -191,6 +198,6 @@ This repository holds public documentation, setup guides, issue tracking, and re
 When you pick `Always allow` or `Always deny` during the 1-by-1 setup interview, your client saves those choices (along with any saved `detected_clis`, `enabled_clis`, role mappings, or model routing) locally in `~/.praxloop-prefs.json`. No account is needed and zero preference files are stored on Praxloop servers.
 
 **Does Praxloop run skills, web searches, or child CLIs on its servers?**
-No. Skill discovery and installation, host-browser research, CLI detection, and child CLI execution all run strictly on your own machine. Praxloop exposes a stateless `POST /mcp` endpoint (`20` tools, `4` prompts, `5` read-only resource templates) and only validates the metadata your client sends.
+No. Skill discovery and installation, host-browser research, CLI detection, and child CLI execution all run strictly on your own machine. Praxloop exposes a stateless `POST /mcp` endpoint (`22` tools, `4` prompts, `5` read-only resource templates) and only validates the metadata your client sends.
 
 Questions or deletion requests: `support@praxloop.pro`.
