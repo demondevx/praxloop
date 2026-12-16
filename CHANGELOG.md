@@ -6,7 +6,7 @@ All notable updates to Praxloop are listed here.
 
 ### Fixed
 - **Enforced 1-by-1 Initial Setup on MCP:** Removed `skip_setup_questions` and inline `setup` overrides from `start_project`, and removed batch `answers` from `submit_setup` over MCP so clients cannot silently skip the initial setup interview or downgrade new projects to legacy defaults. `start_project` enters `AWAITING_USER_SETUP` unless an existing local `~/.praxloop-prefs.json` passed via `saved_preferences` already answers every question, `submit_setup` accepts only the single active question in order after pausing for the user reply, and `control_project` only allows `pause` or `continue` during `AWAITING_USER_SETUP`.
-- **Setup Answers on Live Progress Page:** Added a read-only **Setup Answers** section to `https://praxloop.pro/p/:viewId` showing workflow version, client, environment, and each setup question's decision and active setting (or skipped legacy status for older projects).
+- **Setup Answers & Inline Evidence on Live Progress Page:** Added a read-only **Setup Answers** section to `https://praxloop.pro/p/:viewId` showing workflow version, client, environment, and each setup question's decision and active setting (or skipped legacy status for older projects). Verification cards now display submitted summaries, commands, tested actions, per-requirement observations, final audit evidence, and screenshot-unavailable reasons inline (with raw test output still expandable), populate the requirement `Result` column with observed `req_checks` text, and show the update refresh banner directly in the page header.
 - **Claude Desktop Client Detection:** Recognized `Claude-User` and `claude-ai` user agents as `claude_desktop`.
 
 ## [1.3.0] - 2026-12-15
