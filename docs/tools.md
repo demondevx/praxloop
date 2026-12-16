@@ -2,7 +2,7 @@
 
 Praxloop exposes **20 tools**, **4 prompts**, and **5 read-only resource templates** at `https://praxloop.pro/mcp` (MCP server `v1.1.0`).
 
-The endpoint uses stateless Streamable HTTP over `POST /mcp` (`Content-Type: application/json`, max 1 MB request body, max 10 JSON-RPC requests per batch). `GET`, `DELETE`, and `HEAD` requests to `/mcp` return `405` with `Allow: POST`. Every tool declares a `title`, MCP `annotations` (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`), parameter descriptions, and an `outputSchema`.
+The endpoint uses stateless remote HTTP over `POST /mcp` (`Content-Type: application/json`, max 1 MB request body, max 10 JSON-RPC requests per batch). `GET`, `DELETE`, and `HEAD` requests to `/mcp` return `405` with `Allow: POST`. Every tool declares a `title`, MCP `annotations` (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`), parameter descriptions, and an `outputSchema`.
 
 ---
 
@@ -80,19 +80,17 @@ Creates a new project and returns a private `project_token` plus a read-only bro
   - `tech_stack` (optional): List of frameworks or languages
   - `repo_files` (optional): Initial file list to help detect the project type
   - `client_name` (optional): `claude_code` | `claude_desktop` | `cursor` | `antigravity` | `chatgpt` | `other`
-  - `skip_setup_questions` (optional): Set `true` to skip `AWAITING_USER_SETUP` and start in `PHASE_0_DISCOVERY` (stays on legacy `v1` workflow unless `setup.plan_review` is `true`)
-  - `saved_preferences` (optional): Contents loaded locally from `~/.praxloop-prefs.json` (only `always_allow` / `always_deny` decisions are pre-applied)
-  - `setup` (optional): Inline setup overrides (answers, modes, `detected_clis`, `enabled_clis`, `cli_role_mapping`, `cli_auto_approve`, `plan_review`, `rules`)
+  - `saved_preferences` (optional): Contents read verbatim from an existing local `~/.praxloop-prefs.json` file (only `always_allow` / `always_deny` decisions are pre-applied; omit when the file does not exist)
   - `user_rules` (optional): Inline custom project rules (max 30 rules, 200 chars each)
   - `model_routing` (optional): Preferred model identifier per agent role
 
 ### 2. `submit_setup`
-Records an answer to the active 1-by-1 setup question (or a batch `answers` array) during `AWAITING_USER_SETUP`, returning `prefs_write_instruction` for `~/.praxloop-prefs.json` whenever `always_allow` or `always_deny` is chosen.
+Records the user's reply to the single active 1-by-1 setup question in order while the project is in `AWAITING_USER_SETUP` (clients must pause and wait for the user's reply before submitting), returning `prefs_write_instruction` for `~/.praxloop-prefs.json` whenever `always_allow` or `always_deny` is chosen.
 
-- **Inputs:** `project_token`*, `question_id` (`github_skills` | `deep_research` | `multi_cli` | `require_reasoning` | `user_rules` | `checkpoints` | `cli_role_mapping` | `plan_review`), `decision` (`allow` | `always_allow` | `deny` | `always_deny`), `skills_mode` (`none` | `installed_only` | `github_and_installed`), `research_depth` (`none` | `standard` | `deep`), `checkpoints_mode` (`none` | `uat` | `blueprint_and_uat`), `rules`, `load_repo_rules`, `detected_clis`, `enabled_clis`, `cli_role_mapping`, `role_mapping`, `model_routing`, `cli_auto_approve`, `answers`
+- **Inputs:** `project_token`*, `question_id`* (`github_skills` | `deep_research` | `multi_cli` | `require_reasoning` | `user_rules` | `checkpoints` | `cli_role_mapping` | `plan_review`), `decision`* (`allow` | `always_allow` | `deny` | `always_deny`), `skills_mode` (`none` | `installed_only` | `github_and_installed`), `research_depth` (`none` | `standard` | `deep`), `checkpoints_mode` (`none` | `uat` | `blueprint_and_uat`), `rules`, `load_repo_rules`, `detected_clis`, `enabled_clis`, `cli_role_mapping`, `role_mapping`, `model_routing`, `cli_auto_approve`
 
 ### 3. `control_project`
-Updates an active project mid-loop. Core verification steps (live verification, bug-fix loops, and final audit) cannot be skipped.
+Updates an active project mid-loop. During `AWAITING_USER_SETUP`, only `pause` and `continue` are accepted so setup completes 1-by-1 via `submit_setup`. Core verification steps (live verification, bug-fix loops, and final audit) cannot be skipped.
 
 - **Inputs:** `project_token`*, `action`* (`continue` | `pause` | `skip` | `use` | `update_rules` | `update_routing` | `set_checkpoints` | `reset_task_lease`), `features`, `reason`, `detected_clis`, `enabled_clis`, `cli_role_mapping`, `cli_auto_approve`, `user_rules`, `rules`, `replace_rules`, `model_routing`, `checkpoints_mode` (`none` | `uat` | `blueprint_and_uat`), `task_code`
 
@@ -102,7 +100,7 @@ Records what already exists in your workspace. If complete specs already exist, 
 - **Inputs:** `project_token`*, `workspace_scanned`*, `existing_docs`, `proposed_requirements`, `proposed_milestones`, `notes`, `repo_rules_content` (raw text of `.praxloop-rules.md` or `.praxloop-rules.json`, max 32 KB)
 
 ### 5. `submit_prep`
-Runs the 2-step local skills selection and host-browser deep research step during `PHASE_0B_PREP`, saving `SKILLS_PLAN` and `RESEARCH_BRIEF` (each capped at 16 KB) and logging unavailable steps under `Skipped Steps`.
+Runs the 2-step local skills selection and host-browser deep research step during `PHASE_0B_PREP`, saving `SKILLS_PLAN` and `RESEARCH_BRIEF` (size-capped per document) and logging unavailable steps under `Skipped Steps`.
 
 - **Inputs:** `project_token`*, `action`* (`propose_skills` | `complete_prep`), `skill_candidates`, `installed_skills`, `skipped_skills`, `skills_unavailable`, `skills_unavailable_reason`, `web_access_status` (`full` | `no_reddit` | `none`), `sources`, `key_takeaways`, `pitfalls`, `design_impact`
 

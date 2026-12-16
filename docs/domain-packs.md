@@ -29,7 +29,7 @@ Every project starts with five core planning docs:
 - `MILESTONE_PLAN`: Ordered build milestones linked to requirements
 - `LIVE_TEST_PLAN`: Concrete runtime checks to run on each milestone
 
-Three additional document types are supported when applicable: `EXISTING_AUDIT` (codebase audit notes from discovery), `SKILLS_PLAN` (selected skills from `PHASE_0B_PREP`, capped at 16 KB), and `RESEARCH_BRIEF` (web research sources and takeaways from `PHASE_0B_PREP`, capped at 16 KB).
+Three additional document types are supported when applicable: `EXISTING_AUDIT` (codebase audit notes from discovery), `SKILLS_PLAN` (selected skills from `PHASE_0B_PREP`, size-capped), and `RESEARCH_BRIEF` (web research sources and takeaways from `PHASE_0B_PREP`, size-capped).
 
 Specialized project types include targeted sections:
 
@@ -138,7 +138,7 @@ Praxloop automatically flags common shortcuts while staying out of the way of re
 
 ## Verification Requirements (`v2` Workflow)
 
-New projects created via the standard `v2` flow in `v1.1.0` apply stricter verification gates (projects started with `skip_setup_questions: true` and without `setup.plan_review: true` stay on the legacy `v1` workflow):
+New projects started over MCP run on the standard `v2` workflow in `v1.1.0` and apply stricter verification gates (existing older `v1` projects continue running under their original rules):
 
 - **Build and test output:** On `local_coding_agent` and `cloud_sandbox` environments, `submit_milestone_build` requires non-empty `build_output` and `tests_output` (at least 5 characters each).
 - **Per-requirement checks (`req_checks`):** `submit_live_verification` requires one `{ req_code, passed, observed }` entry (with `observed` at least 10 characters and no duplicate codes) for every requirement linked to the active milestone, including in `chat_only` mode. `submit_final_audit` expects `req_checks` covering every requirement in the project.
