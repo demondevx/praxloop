@@ -1,6 +1,6 @@
 # Commands Reference
 
-All terminal commands, child CLI prefixes, MCP slash commands, setup replies, and plain-English prompts for Praxloop (`v1.2.0`).
+All terminal commands, child CLI prefixes, MCP slash commands, setup replies, and plain-English prompts for Praxloop (`v1.3.0`).
 
 For client setup files and config snippets (Cursor, Antigravity, Claude Desktop, ChatGPT), see the [Quickstart in README.md](README.md#quickstart) or [praxloop.pro/docs](https://praxloop.pro/docs). For full tool schemas, see [docs/tools.md](docs/tools.md).
 
@@ -70,6 +70,11 @@ agy -p "Read .praxloop.json and execute praxloop_worker for task T1 (role=coding
 gemini -p "Read .praxloop.json and execute praxloop_worker for task T1 (role=research)."
 ```
 
+**Local image hash and read-only `git status --short` check (for visual review and child review tasks):**
+```bash
+git status --short && node -e "const fs=require('fs'),c=require('crypto');for(const f of process.argv.slice(1)){const b=fs.readFileSync(f);console.log(JSON.stringify({path:f,size_bytes:b.length,sha256:c.createHash('sha256').update(b).digest('hex')}));}" .praxloop/visual-review/round-1/frame-1.png
+```
+
 ---
 
 ## 4. MCP Slash Commands (4 Prompts)
@@ -109,7 +114,7 @@ Asked 1-by-1 on a new project (never re-asked on resume, bug fixes, or `new_cycl
 | 3 | `multi_cli` | Always | 4-choice | `Deny`, `Allow`, `Always allow`, `Always deny` |
 | 4 | `require_reasoning` | Always | 4-choice | `Deny`, `Allow`, `Always allow`, `Always deny` |
 | 5 | `user_rules` | Always | 4-choice | `Deny`, `Allow`, `Always allow`, `Always deny` |
-| 5b | `user_rules_input` | After allowing step 5 | Plain text | Type rules to add, numbers to remove, `keep as is`, or `none` |
+| 5b | `user_rules_input` | After allowing step 5 | Plain text | Type rules to add, numbers to remove, starter rule pack IDs (`game-open-world`, `game-tactical-coop`, `game-polish`, `clean-ui`, `app-ui-2026`, `security-hardened`, `bot-safety`), `keep as is`, or `none` |
 | 6 | `checkpoints` | Always | 4-choice | `Deny`, `Allow`, `Always allow`, `Always deny` (modes: `none`, `uat`, `blueprint_and_uat`) |
 | 7 | `cli_role_mapping` | When `multi_cli` is allowed | 4-choice | `Deny`, `Allow`, `Always allow`, `Always deny` (runs local CLI detection) |
 | 7b | `cli_role_assignment` | When 2+ CLIs are detected | Plain text | Assign each role (`coding` = programmer, other 5 = read-only), or `use default`; state auto-approve on or off (default off) |
@@ -124,15 +129,15 @@ During the initial setup interview, only `pause` and `continue` are allowed. Cor
 
 | Action | Allowed Options / Values | Example Plain-English Prompt |
 | :--- | :--- | :--- |
-| `pause` | `reason` (optional) | `"Pause this Praxloop project because I want to review changes first."` |
+| `pause` | `reason` (optional); when `infinite_loop` is active over MCP, requires `user_explicitly_requested: true` and `user_message_quote` | `"Pause Infinite Loop right now so I can inspect cycle 3."` *(Signed-in owner dashboard `Pause` button works directly.)* |
 | `continue` | *(none)* | `"Continue this Praxloop project from where it stopped."` |
-| `skip` | `skills`, `research`, `prep`, `plan_review`, `visual_review`, `infinite_loop`, `uat`, `multi_cli`, `reasoning` | `"In Praxloop, skip visual_review and uat for this project."` / `"Stop Infinite Loop and finish cleanly."` |
+| `skip` | `skills`, `research`, `prep`, `plan_review`, `visual_review`, `infinite_loop`, `uat`, `multi_cli`, `reasoning`; skipping `infinite_loop` over MCP while active requires `user_explicitly_requested: true` and `user_message_quote` | `"In Praxloop, skip visual_review and uat for this project."` / `"Stop Infinite Loop now so I can wrap up."` *(Signed-in owner dashboard `Stop Infinite Loop` button works directly.)* |
 | `use` | `visual_review`, `infinite_loop`, `plan_review` *(non-GUI/non-chat only)*; `detected_clis`, `enabled_clis`, `cli_role_mapping`, `cli_auto_approve` | `"In Praxloop, use claude and codex, enable plan_review, and map codex to qa_audit."` |
-| `update_rules` | `rules` (up to 30; kinds: `forbidden_terms`, `required_files`, `no_em_dashes`, `subjective`), `replace_rules` (`true`/`false`) | `"Update Praxloop rules to add: keep 60 FPS and never use em dashes."` |
+| `update_rules` | `rules` (up to 30; kinds: `forbidden_terms`, `required_files`, `no_em_dashes`, `subjective`), `rule_packs` (`game-open-world`, `game-tactical-coop`, `game-polish`, `clean-ui`, `app-ui-2026`, `security-hardened`, `bot-safety`), `replace_rules` (`true`/`false`) | `"Update Praxloop rules with the clean-ui and security-hardened starter packs, plus never use em dashes."` |
 | `update_routing` | `model_routing` (role to model name) | `"Update Praxloop model routing for the architecture and coding roles."` |
 | `set_checkpoints` | `none`, `uat`, `blueprint_and_uat` | `"Set Praxloop checkpoints to uat so it pauses before marking done."` |
 | `reset_task_lease` | `task_code` | `"Reset the Praxloop task lease for task T2 because that worker stalled."` |
-| `new_cycle` | `goal_update`, `reason`, `rescan` (`true`/`false`) | `"Start a new Praxloop cycle on this finished project for RC2 to polish the HUD and lighting, keeping the same project tracker."` |
+| `new_cycle` | `goal_update`, `reason`, `rescan` (`true`/`false`), `rollback_to_sha`, `rollback_to_tag` | `"Start a new Praxloop cycle on this finished project for RC2 to polish the HUD and lighting, keeping the same project tracker."` / `"Start a new Praxloop cycle and roll back safely to tag praxloop/M2-passed."` |
 
 ---
 
@@ -154,27 +159,27 @@ Praxloop drives most of these automatically once a project starts. Use any promp
 9. **`approve_blueprint`** *(`approved`: `true`/`false`)* - `"Approve the Praxloop blueprint so building can begin."` / `"Reject the blueprint and split M2 into backend and UI."`
 
 ### Build, Live Check & Visual Review
-10. **`submit_milestone_build`** - `"Build the active milestone, run real build, typecheck, and tests, then call Praxloop submit_milestone_build."`
-11. **`submit_live_verification`** - `"Run the project for real, check every requirement on the active milestone, and call Praxloop submit_live_verification."`
-12. **`submit_visual_review`** - `"Run the Praxloop visual review: launch the app or game, capture burst screenshots, inspect them with your vision, score graphics if it is a game, and call submit_visual_review."`
+10. **`submit_milestone_build`** *(optional `git_commit_sha`, `git_tag`, `strategy_reset`)* - `"Build the active milestone, record the git checkpoint SHA and tag if in a git repo, and call Praxloop submit_milestone_build."`
+11. **`submit_live_verification`** *(optional `git_commit_sha`, `git_tag`, `strategy_reset`)* - `"Run the project for real, check every requirement on the active milestone, and call Praxloop submit_live_verification."`
+12. **`submit_visual_review`** *(optional `reference_files` under `.praxloop/references/`, `previous_round_comparison` on Round 2+, `pixel_diff_percent` / `changed_pixels_count`, and `{ path, size_bytes, sha256 }` in `inspected_files`)* - `"Run the Praxloop visual review: capture burst frames, compute size_bytes and sha256 for inspected_files, compare against .praxloop/references/ and the previous round, score graphics against 2026 new-gen craft standards using original assets only (never low-poly or blocky baselines), and call submit_visual_review."`
 
 ### Bugs & Reopening
 13. **`report_bug`** *(`severity`: `P0`, `P1`, `P2`, `P3`; also reopens finished projects on the same link)* - `"Report a P1 bug in Praxloop: the start button clips off-screen on mobile."`
-14. **`submit_bug_fix`** - `"Fix BUG-001, verify the regression test passes, and call Praxloop submit_bug_fix."`
+14. **`submit_bug_fix`** *(optional `strategy_reset` when stuck-loop recovery is required)* - `"Fix BUG-001, explain a concrete strategy_reset comparing two root causes if prompted, verify the regression test passes, and call Praxloop submit_bug_fix."`
 
 ### Credentials Pause & Resume
 15. **`request_credentials`** - `"When a milestone needs DISCORD_TOKEN, call Praxloop request_credentials and finish offline milestones first."`
 16. **`confirm_credentials_ready`** - `"I added DISCORD_TOKEN locally. Call Praxloop confirm_credentials_ready and resume."` *(Never paste secret values in chat.)*
 
 ### Final Audit, Sign-Off & Loop Improvements
-17. **`submit_final_audit`** - `"Run the security, performance, error-handling, and end-to-end audit and call Praxloop submit_final_audit."`
+17. **`submit_final_audit`** *(optional `git_commit_sha`, `git_tag`, `strategy_reset`)* - `"Run the security, performance, error-handling, and end-to-end audit and call Praxloop submit_final_audit."`
 18. **`approve_final_delivery`** *(`approved`: `true`/`false`)* - `"I tested the project and approve final delivery in Praxloop."` / `"Request changes to fix the mute button."`
-19. **`submit_loop_improvement`** *(categories: `graphics`, `design`, `skins_assets`, `messages_ux`, `error_handling`, `functions_logic`, `performance`, `security`, `tests`)* - `"Run the Loop Improvements pass within project scope, keep loop screenshots in .praxloop/loop-evidences/, and call submit_loop_improvement."`
+19. **`submit_loop_improvement`** *(categories: `graphics`, `design`, `skins_assets`, `messages_ux`, `error_handling`, `functions_logic`, `performance`, `security`, `tests`; optional `git_commit_sha`, `git_tag`; never self-pause when Infinite Loop is active)* - `"Run the Loop Improvements pass within project scope, keep loop screenshots in .praxloop/loop-evidences/, and call submit_loop_improvement."`
 
 ### Multi-CLI Tasks & Workers
 20. **`assign_tasks`** - `"Split the active milestone into separate tasks with owned_files and call Praxloop assign_tasks."`
 21. **`claim_next_task`** *(actions: `list`, `claim`, `heartbeat`, `release`)* - `"List all Praxloop tasks and workers."` / `"Claim the next open task."` / `"Send a lease heartbeat."` / `"Release my claimed task."`
-22. **`submit_task_result`** *(`status`: `DONE` or `BLOCKED`; read-only roles must pass `touched_files: []`)* - `"Submit my completed Praxloop task result with touched_files and a short summary."`
+22. **`submit_task_result`** *(`status`: `DONE` or `BLOCKED`; read-only roles must pass `touched_files: []` plus `git_status_before`/`git_status_after` or `not_a_git_repo: true`)* - `"Submit my completed Praxloop task result with touched_files (or git status proof for read-only tasks) and a short summary."`
 
 ---
 

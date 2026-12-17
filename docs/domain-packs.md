@@ -138,7 +138,7 @@ Praxloop automatically flags common shortcuts while staying out of the way of re
 
 ## Verification Requirements (`v2` Workflow)
 
-New projects started over MCP run on the standard `v2` workflow (`v1.1.0` - `v1.2.0`) and apply stricter verification gates (existing older `v1` projects continue running under their original rules):
+New projects started over MCP run on the standard `v2` workflow (`v1.1.0` - `v1.3.0`) and apply stricter verification gates (existing older `v1` projects continue running under their original rules):
 
 - **Build and test output:** On `local_coding_agent` and `cloud_sandbox` environments, `submit_milestone_build` requires non-empty `build_output` and `tests_output` (at least 5 characters each).
 - **Per-requirement checks (`req_checks`):** `submit_live_verification` requires one `{ req_code, passed, observed }` entry (with `observed` at least 10 characters and no duplicate codes) for every requirement linked to the active milestone, including in `chat_only` mode. `submit_final_audit` expects `req_checks` covering every requirement in the project.
@@ -162,3 +162,27 @@ Before `PHASE_3_FINAL_AUDIT`, `v2` projects in `game_2d`, `game_3d`, `web_saas`,
 ### Displayless Cloud-Sandbox Fallback
 
 When running inside a headless or displayless environment (such as a `cloud_sandbox` or `chat_only` session, or a local environment without X11/Wayland/display server) where neither a browser nor a native executable can render live frames, `submit_visual_review` accepts `telemetry.runtime_kind: "unverified_no_display"` with an explicit `unverified_reason` (at least 20 characters; on `local_coding_agent`, the reason must explain the missing display/browser/runtime blocker). `unverified_no_display` can never submit `verdict: "approved"`, logs the step under `Skipped Steps`, and advances to `PHASE_3_FINAL_AUDIT` with an unverified warning on the live tracker page.
+
+---
+
+## Starter Rule Packs (`rule_packs`) and 2026 Craft Standards
+
+Select any of the **7 starter rule packs** during `submit_setup` (`user_rules_input` or `rule_packs`) or anytime mid-loop via `control_project` (`action: "update_rules"` with `rule_packs`). Each pack merges 4 to 6 enforceable rules into `user_rules` (respecting the 30-rule / 8 KB limit) and dynamically injects a `visual_benchmark_brief` into `PHASE_1_BLUEPRINT`, `PHASE_2_MILESTONE_BUILD`, `PHASE_2B_VISUAL_REVIEW`, and `PHASE_4_LOOP_IMPROVEMENT` directives.
+
+| Pack ID | Category | Focus & 2026 Craft Standard |
+| :--- | :--- | :--- |
+| `game-open-world` | `game` | Original assets only. Benchmarks lighting, PBR material response, GI/SSAO depth, volumetric atmosphere/time-of-day, LOD/streaming budgets, prop density, reflections, ACES tonemapping, blended animation, and diegetic HUD against 2026 new-gen open-world technical and art-direction craft standards, and explicitly not against low-poly, blocky, or basic browser baselines (such as Roblox, Minecraft, or Krunker). |
+| `game-tactical-coop` | `game` | Original assets only. Benchmarks silhouette readability, figure-ground contrast, crisp PBR materials, directional VFX/hit-telegraphs, sightline clarity, minimal tactical HUD, and locked high-FPS frame pacing against 2026 new-gen tactical co-op craft standards, and explicitly not against low-poly, blocky, or basic browser baselines (such as Roblox, Minecraft, or Krunker). |
+| `game-polish` | `game` | Original assets only. Benchmarks camera feel, post-processing, animation responsiveness, audio-visual feedback, and menu polish against 2026 new-gen game craft standards, and explicitly not against low-poly, blocky, or basic browser baselines (such as Roblox, Minecraft, or Krunker). |
+| `clean-ui` | `web_app` | 2026 editorial/minimal typography hierarchy, disciplined spacing and alignment, WCAG AA contrast, zero neon gradient clutter, and crisp empty, loading, and error states. |
+| `app-ui-2026` | `web_app` | Responsive desktop and mobile breakpoints, `>= 44px` touch targets, clear hover and focus-visible rings, a restrained single-accent neutral palette, and zero horizontal overflow. |
+| `security-hardened` | `engineering` | Auth and ownership enforcement on every route/tool, strict input validation, zero secret/token leaks in logs or responses, origin/CSRF checks, and safe file/URL handling. |
+| `bot-safety` | `engineering` | Permission and role checks, per-user/guild cooldowns, idempotent handlers, reconnect and rate-limit resilience, zero token logging, and invalid-input recovery. |
+
+---
+
+## Reference Images (`.praxloop/references/`), Before/After & Visual Anti-Cheat
+
+- **User Reference Images (`.praxloop/references/`):** Place up to 10 inspiration or art-direction reference images under `.praxloop/references/` in your workspace root and pass them via `reference_files` on `submit_visual_review`. Host and read-only reviewer CLIs compare live captures side-by-side against those references using original assets only.
+- **Before/After Round Comparison (`previous_round_comparison`):** On Round 2+ (or Cycle 2+) non-displayless visual reviews, `submit_visual_review` requires `previous_round_comparison` (`compared_against`, `improved_items`, `regressed_areas`, and optional `reference_alignment_notes`). Any unresolved `regressed_areas` block `verdict: "approved"` before Round 3.
+- **Image Integrity & Read-Only Checks:** Non-displayless visual packs require `inspected_files` objects containing `{ path, size_bytes > 0, sha256 }` (64-char hex), at least **2 distinct `sha256` hashes** when `frames_captured_count >= 3`, and positive `pixel_diff_percent` (`> 0` and `<= 100`) or `changed_pixels_count > 0` whenever `pixel_diff_verified` is `true`. Read-only child CLI tasks must also submit `git_status_before` and `git_status_after` (or `not_a_git_repo: true`) to `submit_task_result` to prove zero unauthorized workspace edits outside `.praxloop/visual-review/` and `.praxloop/loop-evidences/`.
