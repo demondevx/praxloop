@@ -28,6 +28,16 @@ Praxloop is a free hosted MCP server at `https://praxloop.pro/mcp` with no API k
 
 Connect your client to `https://praxloop.pro/mcp`. No account or API key is needed to start.
 
+### Automatic Setup with the CLI (`npx praxloop`)
+
+Requires Node.js 22 or newer (zero dependencies):
+
+```bash
+npx praxloop init
+```
+
+The CLI detects installed coding clients (`claude-code`, `claude-desktop`, `cursor`, `antigravity`, `codex`, `gemini`), creates a `.bak` backup before editing any existing config file, preserves your other MCP servers, and appends `.praxloop.json`, `.praxloop-old.json`, and `.praxloop/` to `.gitignore`. Other commands include `npx praxloop open`, `npx praxloop status`, and `npx praxloop check`. See [cli/README.md](cli/README.md) for all flags.
+
 ### Claude Code
 
 ```bash

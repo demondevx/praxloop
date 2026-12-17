@@ -1,0 +1,38 @@
+{
+  "name": "praxloop",
+  "version": "0.1.0",
+  "description": "CLI helper for Praxloop MCP setup, live tracker links, project status, and local agent checks.",
+  "type": "module",
+  "bin": {
+    "praxloop": "bin/praxloop.mjs"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/demondevx/praxloop.git",
+    "directory": "cli"
+  },
+  "homepage": "https://praxloop.pro",
+  "bugs": {
+    "url": "https://github.com/demondevx/praxloop/issues"
+  },
+  "keywords": [
+    "praxloop",
+    "mcp",
+    "cli",
+    "coding-agent",
+    "model-context-protocol"
+  ],
+  "files": [
+    "bin/",
+    "src/",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test test/cli.test.mjs"
+  }
+}

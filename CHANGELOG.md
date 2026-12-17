@@ -2,6 +2,13 @@
 
 All notable updates to Praxloop are listed here.
 
+## [1.5.1] - 2026-12-17
+
+Published the standalone `praxloop` CLI helper (`0.1.0` on npm) and added its source under `cli/`.
+
+### Added
+- **Praxloop CLI (`npx praxloop`, `0.1.0`):** Zero-dependency Node.js 22 package (`cli/`) providing `init`, `open`, `status`, `check`, `help`, and `--version`. `init` detects installed coding clients (`claude-code`, `claude-desktop`, `cursor`, `antigravity`, `codex`, `gemini`), writes `.bak` backups before editing existing config files, preserves existing server entries, supports `--client`, `--dir`, `--global`, `--yes`, and `--no-exec`, and appends `.praxloop.json`, `.praxloop-old.json`, and `.praxloop/` to `.gitignore`.
+
 ## [1.5.0] - 2026-12-17
 
 Documents MCP server `v1.3.0` (GitHub tag/release `v1.3.0` and Official MCP Registry `1.3.0`).

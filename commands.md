@@ -6,7 +6,34 @@ For client setup files and config snippets (Cursor, Antigravity, Claude Desktop,
 
 ---
 
-## 1. Terminal Commands (Claude Code)
+## 1. Terminal Commands
+
+### Praxloop CLI (`npx praxloop`)
+
+Requires Node.js 22 or newer (zero dependencies). See [cli/README.md](cli/README.md) for all flags (`--client`, `--dir`, `--global`, `--yes`, `--no-exec`, `--no-open`).
+
+```bash
+# Detect installed clients, back up existing configs (.bak), and add Praxloop
+npx praxloop init
+
+# Target specific clients without prompts
+npx praxloop init --client claude-code,cursor --yes
+
+# Open live_dashboard_url from .praxloop.json in your browser
+npx praxloop open
+
+# Print view_id, domain_pack, endpoint, and live_dashboard_url (masks project_token)
+npx praxloop status
+
+# Check local CLI availability on PATH and verify https://praxloop.pro/healthz
+npx praxloop check
+
+# Print CLI version or usage help
+npx praxloop --version
+npx praxloop help
+```
+
+### Claude Code
 
 ```bash
 # Add globally (all projects)
