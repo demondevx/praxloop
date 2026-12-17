@@ -2,6 +2,13 @@
 
 All notable updates to Praxloop are listed here.
 
+## [1.5.2] - 2026-12-17
+
+Documents MCP server `v1.3.1` (GitHub tag/release `v1.3.1` and Official MCP Registry `1.3.1`).
+
+### Added
+- **In-Place Setup Reconfiguration (`control_project` `action: "reset_setup"`):** Allows re-running the full 1-by-1 `AWAITING_USER_SETUP` interview on an existing project while keeping the exact same `.praxloop.json`, `project_token`, `view_id`, milestones, requirements, bugs, docs, tasks, and cycle history. Existing rules stay visible in step 5b (and are cleared if you explicitly deny `user_rules`). Over MCP, `reset_setup` requires `user_explicitly_requested: true` and a verbatim `user_message_quote` (2 to 500 characters) so agents cannot restart setup on their own (`SELF_RESET_SETUP_FORBIDDEN`). Once the final question completes, Praxloop returns directly to your saved phase (handling clean phase exits if `infinite_loop`, `multi_cli`, `plan_review`, or `blueprint_and_uat` changed, and exempting reconfiguring projects from the 24-hour empty-setup cleanup). Keeps the exact **22** MCP tools, **4** prompts, and **5** resource templates.
+
 ## [1.5.1] - 2026-12-17
 
 Published the standalone `praxloop` CLI helper (`0.1.0` on npm) and added its source under `cli/`.

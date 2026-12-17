@@ -1,6 +1,6 @@
 # Commands Reference
 
-All terminal commands, child CLI prefixes, MCP slash commands, setup replies, and plain-English prompts for Praxloop (`v1.3.0`).
+All terminal commands, child CLI prefixes, MCP slash commands, setup replies, and plain-English prompts for Praxloop (`v1.3.1`).
 
 For client setup files and config snippets (Cursor, Antigravity, Claude Desktop, ChatGPT), see the [Quickstart in README.md](README.md#quickstart) or [praxloop.pro/docs](https://praxloop.pro/docs). For full tool schemas, see [docs/tools.md](docs/tools.md).
 
@@ -132,7 +132,7 @@ git status --short && node -e "const fs=require('fs'),c=require('crypto');for(co
 
 ## 5. Setup Interview Replies (11 Steps)
 
-Asked 1-by-1 on a new project (never re-asked on resume, bug fixes, or `new_cycle`).
+Asked 1-by-1 on a new project (never re-asked automatically on resume, bug fixes, or `new_cycle`; to re-answer on the same `project_token` and `view_id` later, use `control_project` with `action: "reset_setup"` and your explicit quote).
 
 | Step | `question_id` | When Shown | Input | Valid Replies |
 | :--- | :--- | :--- | :--- | :--- |
@@ -164,6 +164,7 @@ During the initial setup interview, only `pause` and `continue` are allowed. Cor
 | `update_routing` | `model_routing` (role to model name) | `"Update Praxloop model routing for the architecture and coding roles."` |
 | `set_checkpoints` | `none`, `uat`, `blueprint_and_uat` | `"Set Praxloop checkpoints to uat so it pauses before marking done."` |
 | `reset_task_lease` | `task_code` | `"Reset the Praxloop task lease for task T2 because that worker stalled."` |
+| `reset_setup` | Requires `user_explicitly_requested: true` and `user_message_quote` (2 to 500 chars); keeps the same `project_token`, `view_id`, and history, then returns to the saved phase | `"Re-run the Praxloop setup interview from scratch on this project using control_project reset_setup, keep the same token and view_id, ask each question one by one, and continue."` |
 | `new_cycle` | `goal_update`, `reason`, `rescan` (`true`/`false`), `rollback_to_sha`, `rollback_to_tag` | `"Start a new Praxloop cycle on this finished project for RC2 to polish the HUD and lighting, keeping the same project tracker."` / `"Start a new Praxloop cycle and roll back safely to tag praxloop/M2-passed."` |
 
 ---
@@ -175,7 +176,7 @@ Praxloop drives most of these automatically once a project starts. Use any promp
 ### Start, Setup & Control
 1. **`start_project`** - `"Use Praxloop to start building a playable 2D arcade game in this folder (domain_pack: game_2d)."` *(To start a brand-new project in an already-tracked folder: `"Forget the old run, rename .praxloop.json to .praxloop-old.json, and start a brand-new Praxloop project here."`)*
 2. **`submit_setup`** - Reply `Allow`, `Deny`, `Always allow`, or `Always deny` (or plain text on steps 5b and 7b).
-3. **`control_project`** - Use any of the 9 prompts in Section 6 above.
+3. **`control_project`** - Use any of the 10 prompts in Section 6 above.
 4. **`get_next_step`** - `"Call Praxloop get_next_step and continue until the project is complete."`
 5. **`get_project_report`** - `"Call Praxloop get_project_report and summarize milestones, open bugs, and current phase."`
 
