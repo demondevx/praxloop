@@ -1,7 +1,8 @@
 {
   "name": "praxloop",
-  "version": "0.2.0",
-  "description": "Zero-dependency CLI to configure Praxloop MCP, Claude Code Stop hooks, local prefs, diagnostics, visual hashing, and live status.",
+  "version": "0.3.0",
+  "mcpName": "pro.praxloop/praxloop",
+  "description": "Zero-dependency CLI to configure Praxloop MCP, Claude Code Stop hooks, local prefs, diagnostics, visual hashing, live status, and quota-resilient supervisor runs.",
   "type": "module",
   "bin": {
     "praxloop": "bin/praxloop.mjs"

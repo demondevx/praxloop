@@ -1,17 +1,43 @@
 # praxloop
 
-Zero-dependency CLI for connecting local coding clients to the hosted Praxloop MCP server (`https://praxloop.pro/mcp`), installing the Claude Code Stop hook, maintaining single-file `.praxloop.json` hygiene, managing local setup preferences, diagnosing workspace/server health, streaming live project status, and hashing visual evidence.
+Zero-dependency CLI for connecting local coding clients to the hosted Praxloop MCP server (`https://praxloop.pro/mcp`), running the quota-resilient local supervisor (`npx praxloop run`), installing the Claude Code Stop hook, maintaining single-file `.praxloop.json` hygiene, managing local setup preferences, diagnosing workspace/server health, streaming live project status, and hashing visual evidence.
 
-Requires Node.js 22 or newer. Zero external dependencies.
+Requires Node.js 22 or newer. Zero external dependencies (Node.js built-ins only).
 
 ## Quick Start
 
 ```bash
 npx praxloop init
 npx praxloop init --hook
+npx praxloop run --auto-approve
+npx praxloop status --live
 ```
 
 ## Commands
+
+### `praxloop run`
+
+Quota-resilient local supervisor that reads `.praxloop.json`, loads your live `AWAITING_USER_SETUP` project settings (`enabled_clis`, `cli_role_mapping`, `infinite_loop`, `visual_review`, `checkpoints_mode`, custom rules, and rule packs), applies any CLI flag overrides via `control_project`, and keeps your build progressing across quota resets:
+
+- **Multi-CLI failover:** When 2 or more CLIs are configured (`claude`, `codex`, `cursor-agent`, `agy`, `gemini`) and one hits a usage/rate limit, immediately switches to the next available configured CLI without sleeping and updates the live cooldown/failover banner on `/p/:viewId`.
+- **Automatic cooldown wait & resume:** Sleeps only when all configured agents are on cooldown (unless `--no-wait-on-limit` is set). Parses reset timestamps across 4 formats (Unix epoch, ISO/UTC timestamps, relative spans, and clock times with timezone support) plus a 60-second safety buffer (or falls back to `--retry-minutes`), acquires an OS wake-lock when `--keep-awake` is active, polls Praxloop every 60 seconds so dashboard `Pause`, `Stop Infinite Loop`, `.praxloop/stop`, or `Ctrl+C` takes effect immediately, and resumes via `get_next_step`.
+- **Normal mode vs Infinite Loop:** Exits `0` cleanly in normal mode once the project reaches `PRODUCTION_COMPLETE` or a user-action phase (`AWAITING_USER_SETUP`, `AWAITING_BLUEPRINT_APPROVAL`, `AWAITING_USER_ACCEPTANCE`, `AWAITING_CREDENTIALS`, or `paused`). When `infinite_loop` is enabled, continues across cycles and quota resets until explicitly paused or stopped.
+- **Safety, logs & process control:** Spawns headless CLIs (`claude -p`, `codex exec`, `cursor-agent -p`, `agy -p`, `gemini -p`) with `shell: false`, blocks unsafe unattended publish/push commands (`git push`, `gh`, `npm publish`, `cargo publish`) where supported, streams redacted output to `.praxloop/logs/run-<timestamp>.log` (never printing or passing `project_token` in argv/stdout/logs), recovers from context-window/turn-cap exits, stops after `--max-failures` consecutive non-limit crashes or zero-progress spin exits, and terminates the full child process tree on exit or `Ctrl+C`.
+
+Options:
+- `--agent <cli>`: Run a single CLI (`claude`, `codex`, `cursor-agent`, `agy`, `gemini`).
+- `--agents <list>`: Comma-separated ordered failover list of CLIs.
+- `--auto-approve`: Enable `cli_auto_approve` for unattended coding runs.
+- `--visual-review=allow|deny` (or `--visual_review:allow|deny`): Override `visual_review` via `control_project` before running.
+- `--infinite-loop=allow|deny` (or `--infinite_loop:allow|deny`): Override `infinite_loop` via `control_project` before running.
+- `--checkpoints=<mode>` (or `--checkpoints <mode>`): Override `checkpoints_mode` (`none`, `uat`, `blueprint_and_uat`).
+- `--retry-minutes <n>`: Positive integer minutes (`1..1440`, default `15`) when a reset timestamp cannot be parsed.
+- `--keep-awake` / `--no-keep-awake`: Acquire an OS wake-lock during cooldown sleep (`true` by default).
+- `--no-wait-on-limit`: Exit `1` immediately instead of waiting when all configured CLIs hit usage limits.
+- `--max-failures <n>`: Consecutive non-limit crashes or zero-progress spins before stopping (`1..20`, default `3`).
+- `--dry-run`: Print resolved config, overrides, and spawn command without executing a child CLI.
+- `--dir <path>`: Target project directory (defaults to current working directory).
+- `--json`: Emit structured JSON status events.
 
 ### `praxloop init`
 
@@ -48,7 +74,7 @@ Options:
 
 ### `praxloop doctor`
 
-Verifies Node.js `>= 22`, `.praxloop.json` validity (masked token), single-file config hygiene and `.praxloop/confighistory/`, `.gitignore` entries, `.praxloop/references/` and `README.txt`, `~/.praxloop-prefs.json` schema, detected CLIs, Claude Code Stop hook status, `/healthz`, and live `/mcp` (`initialize` version `1.4.0` and `tools/list` count `22`).
+Verifies Node.js `>= 22`, `.praxloop.json` validity (masked token), single-file config hygiene and `.praxloop/confighistory/`, `.gitignore` entries, `.praxloop/references/` and `README.txt`, `~/.praxloop-prefs.json` schema, detected CLIs, Claude Code Stop hook status, `/healthz`, and live `/mcp` (`initialize` version `1.5.0` and `tools/list` count `22`).
 
 Options:
 - `--dir <path>`: Target project directory.
@@ -95,6 +121,11 @@ Options:
 ### `praxloop status`
 
 Prints `view_id`, `domain_pack`, `endpoint`, and `live_dashboard_url` from `.praxloop.json`. Masks `project_token` so the full secret is never printed to terminal output.
+
+Options:
+- `--live`: Fetch live server state (`phase`, `cycle`, `infinite_loop`, `visual_review`, `active_rule_packs`, `checkpoints_mode`, `enabled_clis`, `cli_role_mapping`, `paused`, `runner_cooldown`) via `get_project_report` / `get_next_step` without writing mutable state into `.praxloop.json` and without printing `project_token`.
+- `--dir <path>`: Project directory containing `.praxloop.json`.
+- `--json`: Emit machine-readable JSON output.
 
 ### `praxloop check`
 

@@ -28,16 +28,20 @@ Praxloop is a free hosted MCP server at `https://praxloop.pro/mcp` with no API k
 
 Connect your client to `https://praxloop.pro/mcp`. No account or API key is needed to start.
 
-### Automatic Setup with the CLI (`npx praxloop`)
+### Automatic Setup & Quota-Resilient Runner (`npx praxloop`)
 
 Requires Node.js 22 or newer (zero dependencies):
 
 ```bash
 npx praxloop init
 npx praxloop init --hook
+npx praxloop run --auto-approve
+npx praxloop status --live
 ```
 
-The CLI (`0.2.0`) detects installed coding clients (`claude-code`, `claude-desktop`, `cursor`, `antigravity`, `codex`, `gemini`), creates a `.bak` backup before editing any existing config file, preserves your other MCP servers, cleans stray `.praxloop*.json` variants and archives `.praxloop-old*.json` files into `.praxloop/confighistory/`, creates `.praxloop/references/`, and appends `.praxloop.json`, `.praxloop-old*.json`, and `.praxloop/` to `.gitignore`. Passing `--hook` (or `--global-hook`) installs a zero-dependency Claude Code `Stop` hook so active builds and Infinite Loops keep running until paused, awaiting setup/credentials, or stopped with `.praxloop/stop`. Other commands include `npx praxloop doctor`, `npx praxloop prefs`, `npx praxloop tail`, `npx praxloop hash`, `npx praxloop clean`, `npx praxloop open`, `npx praxloop status`, and `npx praxloop check`. See [cli/README.md](cli/README.md) for all flags.
+The CLI (`0.3.0`) detects installed coding clients (`claude-code`, `claude-desktop`, `cursor`, `antigravity`, `codex`, `gemini`), creates a `.bak` backup before editing any existing config file, preserves your other MCP servers, cleans stray `.praxloop*.json` variants and archives `.praxloop-old*.json` files into `.praxloop/confighistory/`, creates `.praxloop/references/`, and appends `.praxloop.json`, `.praxloop-old*.json`, and `.praxloop/` to `.gitignore`. Passing `--hook` (or `--global-hook`) installs a zero-dependency Claude Code `Stop` hook so active builds keep running across turns.
+
+Use `npx praxloop run` as a quota-resilient local supervisor for both normal builds and Infinite Loop projects. It reads `.praxloop.json`, picks up your saved `AWAITING_USER_SETUP` settings (`enabled_clis`, `cli_role_mapping`, `infinite_loop`, `visual_review`, `checkpoints_mode`, custom rules, and rule packs), fails over immediately across configured CLIs when a plan hits a usage limit, sleeps with an OS wake-lock (`--keep-awake`) until the parsed reset time (+ 60s buffer) while polling Praxloop every 60s so dashboard `Pause` or `.praxloop/stop` takes effect right away, and resumes from the exact phase and milestone automatically. Use `npx praxloop status --live` to inspect live phase, cycle, flags, and cooldown status without writing mutable state into `.praxloop.json` or printing `project_token`. Other commands include `npx praxloop doctor`, `npx praxloop prefs`, `npx praxloop tail`, `npx praxloop hash`, `npx praxloop clean`, `npx praxloop open`, `npx praxloop status`, and `npx praxloop check`. See [cli/README.md](cli/README.md) for all flags.
 
 ### Claude Code
 
@@ -155,7 +159,10 @@ flowchart LR
 - **Mid-Loop Control (`control_project`):** Adjust an active project at any point (directly or via natural-language `praxloop_resume` instructions) to pause, continue, start a follow-up cycle on the same `view_id` (`action: "new_cycle"` with optional `goal_update` and `rescan`), re-run setup (`action: "reset_setup"` with optional `rerun_prep: true`), update rules or model routing, change checkpoints, reset a task lease, configure CLIs, enable `plan_review`, `visual_review`, `infinite_loop`, `reasoning`, `skills`, `research`, or `prep` (`action: "use"`), or skip any of the 9 optional features (`skills`, `research`, `prep`, `plan_review`, `visual_review`, `infinite_loop`, `uat`, `multi_cli`, `reasoning`). Live verification, bug-fix loops, and final audit cannot be skipped.
 - **Optional Final Sign-Off (`AWAITING_USER_ACCEPTANCE`):** When UAT checkpoints are enabled (`uat` or `blueprint_and_uat`) and `infinite_loop` is off, passing the final audit pauses for `approve_final_delivery` so you can accept the build or request changes that reopen the bug-fix loop.
 
-### Reliability, Owner Controls & Visual Benchmarks (v1.3.0 - v1.4.0)
+### Reliability, Owner Controls & Visual Benchmarks (v1.3.0 - v1.5.0)
+
+- **Quota-Resilient Local Supervisor & Live Cooldown Banner (v1.5.0):** `npx praxloop run` runs headless CLIs (`claude -p`, `codex exec`, `cursor-agent -p`, `agy -p`, `gemini -p`) with automatic multi-CLI failover on usage limits, 4-format reset timestamp parsing (+ 60s safety buffer), interruptible cooldown sleep with OS wake-lock and 60s server polling, context-window and turn-cap recovery, 3-crash protection, unsafe unattended command blocking (`git push`, `gh`, `npm publish`, `cargo publish`), and clean child process tree termination. Live cooldown and failover status renders in real time on `/p/:viewId` and dispatches silent Discord/Slack webhook cards (without `@user` pings), automatically clearing as soon as normal MCP activity resumes. Inspect live settings anytime with `npx praxloop status --live`.
+- **Security & Trust Center (v1.5.0):** Review Praxloop's data boundaries, token protection, encryption, and audit disclosures at [https://praxloop.pro/security](https://praxloop.pro/security) (`/.well-known/security.txt`).
 
 - **Continuous Infinite Loop & Claude Code `Stop` Hook (v1.4.0):** When `infinite_loop` is enabled, Praxloop never pauses for blueprint approval (`AWAITING_BLUEPRINT_APPROVAL`), final sign-off (`AWAITING_USER_ACCEPTANCE`), completion (`PRODUCTION_COMPLETE`), skill install scripts, or rollback confirmation. Cycles run continuously across graphics, UI/design, performance, backend, and bug-fix passes until you explicitly pause, stop Infinite Loop, or create `.praxloop/stop`. Install the local `Stop` hook with `npx praxloop init --hook` to keep Claude Code continuing automatically across active turns.
 - **Single-File `.praxloop.json` Hygiene & `.praxloop/references/` (v1.4.0):** `npx praxloop init` (and `clean`) deletes stray `.praxloop*.json` variants and archives `.praxloop-old*.json` files into `.praxloop/confighistory/` so the workspace root keeps only one active `.praxloop.json` (while preserving `.praxloop-rules.md` and `.praxloop-rules.json`). Setup and initialization also create `.praxloop/references/` automatically, and `PHASE_2B_VISUAL_REVIEW` scans `.praxloop/references/` automatically for up to 10 reference images.
@@ -204,7 +211,7 @@ flowchart LR
 - [Project Types and Runtime Checks](docs/domain-packs.md)
 - [Official MCP Registry (`pro.praxloop/praxloop`)](https://registry.modelcontextprotocol.io/v0.1/servers/pro.praxloop%2Fpraxloop/versions/latest)
 - [Glama MCP Directory (`pro.praxloop/praxloop`)](https://glama.ai/mcp/connectors/pro.praxloop/praxloop)
-- [System Status](https://praxloop.pro/status) | [Privacy Policy](https://praxloop.pro/privacy) | [Terms of Service](https://praxloop.pro/terms)
+- [System Status](https://praxloop.pro/status) | [Security & Trust Center](https://praxloop.pro/security) | [Privacy Policy](https://praxloop.pro/privacy) | [Terms of Service](https://praxloop.pro/terms)
 - [Contributing](CONTRIBUTING.md) | [Security Policy](SECURITY.md) | [Changelog](CHANGELOG.md)
 
 ---

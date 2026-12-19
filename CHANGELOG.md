@@ -2,6 +2,21 @@
 
 All notable updates to Praxloop are listed here.
 
+## [1.7.0] - 2026-12-19
+
+Documents MCP server `v1.5.0` (GitHub tag/release `v1.5.0` and Official MCP Registry `1.5.0`) and CLI `0.3.0`. Preserves the exact **22** MCP tools, **4** prompts, **5** resource templates, and **0** new database tables.
+
+### Added
+- **`npx praxloop run` Quota-Resilient Local Supervisor (`cli/` `0.3.0`):** Zero-dependency local supervisor loop using Node.js 22+ built-ins only. Reads `.praxloop.json`, loads live project settings configured during `AWAITING_USER_SETUP` (`enabled_clis`, `cli_role_mapping`, `infinite_loop`, `visual_review`, `checkpoints_mode`, custom rules, and starter rule packs), and applies optional overrides (`--agent`, `--agents`, `--auto-approve`, `--visual-review`, `--infinite-loop`, `--checkpoints`, `--retry-minutes`, `--keep-awake` / `--no-keep-awake`, `--no-wait-on-limit`, `--max-failures`, `--dry-run`, `--dir`, `--json`) via `control_project` before starting.
+- **Multi-CLI Quota Failover & 5-Hour Auto-Resume:** Spawns headless CLIs (`claude -p`, `codex exec`, `cursor-agent -p`, `agy -p`, `gemini -p`) with Windows `.cmd`/`.bat` shim unwrapping, streams redacted output to `.praxloop/logs/run-<timestamp>.log`, blocks unsafe unattended publish/push commands (`git push`, `gh`, `npm publish`, `cargo publish`) where supported, and terminates full child process trees on exit or `Ctrl+C`. Detects provider usage/rate-limit exits (with a false-positive guard on long exit-`0` outputs), parses reset timestamps across 4 formats (Unix epoch, ISO/UTC timestamps, relative spans, and clock times with IANA timezone resolution) plus a 60-second safety buffer and `--retry-minutes` fallback, fails over immediately to the next configured CLI when 2+ CLIs are available, and sleeps in 1-second interruptible ticks with OS wake-lock (`--keep-awake`) and 60-second Praxloop polling when all configured agents are on cooldown so dashboard `Pause`, `Stop Infinite Loop`, `.praxloop/stop`, or `Ctrl+C` stops cleanly immediately. Also recovers from context-window/turn-cap exits and stops after 3 consecutive non-limit crashes or zero-progress spin runs.
+- **`npx praxloop status --live`:** Queries `get_project_report` / `get_next_step` to display live `phase`, `cycle`, `infinite_loop`, `visual_review`, `active_rule_packs`, `checkpoints_mode`, `enabled_clis`, `cli_role_mapping`, `paused`, and `runner_cooldown` (with `--json` support) without writing mutable state into `.praxloop.json` or printing `project_token`.
+- **Live Cooldown Banner & Silent Webhook Card (`v1.5.0`):** Stores `runner_cooldown` inside existing project config, exposes `control_project` actions `report_cooldown` and `clear_cooldown` plus token-authenticated `POST /api/runner/status`, renders a live cooldown/failover banner with countdown on `/p/:viewId`, dispatches silent Discord and Slack status cards (no `@user` ping) on cooldown/failover transitions, and auto-clears cooldown state on the next normal MCP tool call (while preserving cooldown state across passive `get_project_report` and `claim_next_task(action="list")` polling).
+- **Security & Trust Center (`https://praxloop.pro/security`, `/.well-known/security.txt`, `server.json`):** Published factual security disclosures, RFC 9116 `/.well-known/security.txt`, tightened HTTP security headers (`X-Permitted-Cross-Domain-Policies`, `Origin-Agent-Cluster`, `Cross-Origin-Opener-Policy`, `Cross-Origin-Resource-Policy`), root `server.json` (`pro.praxloop/praxloop` `1.5.0`), `"mcpName": "pro.praxloop/praxloop"` in `cli/package.json`, `/.well-known/mcp/server-card.json`, and bidirectional verification links between `praxloop.pro` and GitHub.
+
+### Changed
+- **Role-Mapping Pruning on `control_project(action="use")`:** Updating `enabled_clis` automatically prunes or remaps stale `cli_role_mapping` entries so multi-CLI failover and worker routing stay consistent.
+- **`praxloop doctor` Server Target:** Updated expected MCP server version check to `1.5.0` (`22` tools).
+
 ## [1.6.0] - 2026-12-19
 
 Documents MCP server `v1.4.0` (GitHub tag/release `v1.4.0` and Official MCP Registry `1.4.0`) and CLI `0.2.0`. Preserves the exact **22** MCP tools, **4** prompts, **5** resource templates, and **0** new database tables.

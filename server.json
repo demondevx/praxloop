@@ -1,0 +1,27 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "pro.praxloop/praxloop",
+  "description": "Free remote MCP server guiding coding agents through planning, live tests, and bug-fix loops.",
+  "title": "Praxloop",
+  "repository": {
+    "url": "https://github.com/demondevx/praxloop",
+    "source": "github"
+  },
+  "version": "1.5.0",
+  "websiteUrl": "https://praxloop.pro",
+  "icons": [
+    {
+      "src": "https://praxloop.pro/logo.svg",
+      "mimeType": "image/svg+xml",
+      "sizes": [
+        "any"
+      ]
+    }
+  ],
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://praxloop.pro/mcp"
+    }
+  ]
+}

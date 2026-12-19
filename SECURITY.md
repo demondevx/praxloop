@@ -1,50 +1,58 @@
 # Security Policy
 
+Full security disclosures and controls are published at the [Praxloop Security & Trust Center](https://praxloop.pro/security) and in [https://praxloop.pro/.well-known/security.txt](https://praxloop.pro/.well-known/security.txt).
+
 ## Reporting a Vulnerability
 
-If you find a security issue in `https://praxloop.pro` or `https://praxloop.pro/mcp`, please report it privately using [GitHub Security Advisories](https://github.com/demondevx/praxloop/security/advisories/new) or by emailing `support@praxloop.pro`.
+If you find a security issue in `https://praxloop.pro`, `https://praxloop.pro/mcp`, or the open-source `praxloop` CLI, please report it privately using [GitHub Security Advisories](https://github.com/demondevx/praxloop/security/advisories/new) or by emailing `support@praxloop.pro`.
 
 Please do not open public GitHub issues containing exploit details, credentials, or active project tokens.
 
 ---
 
-## Tokens and Access Control
+## Architecture & Data Boundaries
+
+Praxloop is a remote planning, verification, and tracking server. Your coding client and local machine execute all code edits, builds, tests, skill lookups, and child CLI runs.
+
+- **Zero remote filesystem access:** Praxloop servers cannot read your local disk, browse your repository, or execute shell commands on your machine.
+- **Zero API keys requested or stored:** Praxloop is free and keyless. When a milestone requires external secrets, `request_credentials` and `confirm_credentials_ready` track environment variable names only (such as `STRIPE_SECRET_KEY` or `DISCORD_BOT_TOKEN`). Actual secret values remain strictly on your machine.
+- **What is transmitted:** Project name, goal, specifications, milestones, requirements, bug reports, build/test output summaries, local file-path strings for Cycle 2+ loop evidences, and optional Cycle 1 compressed screenshots (`<= 120 KB`, magic-byte verified PNG/JPEG/WebP).
+- **What is never transmitted:** Your full source tree, `.env` files, local API keys, raw `~/.praxloop-prefs.json` storage, or git credentials.
+
+---
+
+## Tokens, Accounts & Access Control
 
 Praxloop separates write access from read-only progress viewing:
 
 | Identifier | Format | What It Allows |
 | :--- | :--- | :--- |
-| **`project_token`** | `pxl_...` | Private token returned by `start_project`. Required for all MCP updates and for saving a project into your account. Never displayed on `/p/:viewId`. |
+| **`project_token`** | `pxl_...` | Private bearer token returned by `start_project`. Required for MCP updates, `POST /api/runner/status`, and claiming a project. Stored as a one-way SHA-256 hash on the server and never displayed on `/p/:viewId`. |
 | **`view_id`** | Random URL slug | Read-only progress URL (`https://praxloop.pro/p/:viewId`). Cannot edit project state or claim ownership of a project. |
 
-### Account Sign-In
+### Account, Session & Isolation Controls
 
-- Accounts at `https://praxloop.pro/auth` support **Google**, **GitHub**, and **email/password** sign-in.
-- Sessions use signed, HTTP-only cookies over HTTPS.
-- Saving an anonymous project to your dashboard requires both signing in and supplying the private `project_token` from `.praxloop.json`. A project cannot be claimed with its public `view_id` alone.
-
----
-
-## Keeping Your Secrets Safe
-
-- **Never send API keys, passwords, or bot tokens to Praxloop.** When a milestone needs credentials, `request_credentials` and `confirm_credentials_ready` only ask for environment variable names (such as `STRIPE_SECRET_KEY` or `DISCORD_BOT_TOKEN`) and setup steps. Keep actual secret values strictly in your local `.env` or environment.
-- Add `.praxloop.json` to `.gitignore` (`echo ".praxloop.json" >> .gitignore`) so your private `project_token` is not pushed to a public git repository.
-- Redact sensitive headers, cookies, or tokens from build and test logs before submitting them.
+- **Private-by-default claimed links:** Claiming a project with its private `project_token` sets `is_private: true` by default. Unauthenticated visitors and other users receive a generic `404` on `/p/:viewId`, live streams, media routes, and Markdown exports.
+- **One-click token rotation:** Owners can rotate `project_token` from `/p/:viewId`, invalidating the old token immediately while preserving `view_id` and full project history.
+- **Permanent cascade delete:** Owners can permanently delete a project and its related records from `/dashboard` with typed confirmation.
+- **Automatic retention cleanup:** Empty unclaimed anonymous projects left in `AWAITING_USER_SETUP` with `0` milestones expire after **24 hours** of inactivity. Active unclaimed anonymous projects expire automatically after **30 days** of inactivity.
+- **Session & request hardening:** Accounts use signed, HTTP-only `__Host-` session cookies over HTTPS (`SameSite=Lax`), per-request CSP nonces, `Origin` / `Referer` CSRF checks on state-changing web requests, encrypted per-project webhook URLs (strictly allowlisted to Discord and Slack webhook endpoints), and row-level database isolation.
 
 ---
 
-## Retention & Abuse Protection
+## Local CLI & Supervisor Safety (`npx praxloop`)
 
-- Unclaimed anonymous projects are automatically removed after **30 days** of inactivity.
-- Rate limits apply per project and per IP to prevent abuse while allowing long-running coding sessions to work without interruption.
-- All traffic to `https://praxloop.pro` and `https://praxloop.pro/mcp` is encrypted over HTTPS.
+- **100% open-source, zero-dependency MIT CLI:** Inspect every line of `cli/` in this repository. The package uses Node.js 22+ built-in APIs only with zero external runtime dependencies.
+- **Secret redaction:** `npx praxloop run`, `npx praxloop status --live`, `npx praxloop tail`, `npx praxloop doctor`, and the Claude Code `Stop` hook mask and redact `project_token` values from stdout, stderr, and `.praxloop/logs/run-*.log` files, and never pass `project_token` in child CLI arguments.
+- **Unattended safety guards:** `npx praxloop run` blocks unsafe unattended publish/push commands (`git push`, `gh`, `npm publish`, `cargo publish`) where supported, validates `.praxloop` and `.praxloop/logs` against symlinks, and terminates child process trees cleanly on exit or `Ctrl+C`.
+- **Local-only preferences & rules:** Choices saved with `Always allow` or `Always deny` stay in `~/.praxloop-prefs.json` on your machine. Untrusted repository `.praxloop-rules.md` and `.praxloop-rules.json` files are size-bounded, ignore control fields such as `cli_auto_approve`, and cannot bypass verification gates.
+- **Explicit `cli_auto_approve` opt-in:** Unattended child-CLI flags are off by default, reset to `false` when CLIs are added or swapped unless explicitly re-confirmed, and are suppressed on read-only roles and reviews.
+- **Transport & rate limits:** The MCP endpoint accepts stateless `POST /mcp` JSON requests (`GET`, `DELETE`, and `HEAD` return `405` with `Allow: POST`), enforces per-IP and per-project rate limits, and serves all traffic over HTTPS.
 
 ---
 
-## Local Preferences, Rules, and Multi-CLI Safety
+## Audit & Compliance Scope
 
-- **Local-only preferences:** Setup choices saved with `Always allow` or `Always deny` stay strictly on your machine in `~/.praxloop-prefs.json` with zero remote storage.
-- **Untrusted repository rules:** `.praxloop-rules.md` and `.praxloop-rules.json` are bounded (max 32 KB raw input, 30 rules, 200 characters per rule, 8 KB serialized). Control fields such as `cli_auto_approve` are ignored, required-file paths must be safe workspace-relative paths, and repository rules can never bypass core verification gates.
-- **Explicit `cli_auto_approve` opt-in:** Unattended child-CLI flags are off by default and can only be enabled explicitly during the `cli_role_mapping` setup step or `control_project` (`action: "use"`). Adding or swapping an enabled CLI resets `cli_auto_approve` to `false` unless re-confirmed in the same call. Auto-approve flags are never emitted for GUI-only or `chat_only` clients, and are suppressed during read-only `PHASE_1B_PLAN_REVIEW` (where `codex` receives `--sandbox read-only`).
-- **Skill install confirmation:** All skill lookups and installs happen on your machine. Plain Markdown skills install locally without extra prompts; remote skills containing executable install scripts pause for explicit user confirmation.
-- **Screenshot and transport validation:** Screenshot attachments are restricted to PNG, JPEG, or WebP base64 data URLs with verified binary magic bytes (SVG is rejected), max 120 KB decoded each, up to 2 per call, and 12 max per project. The MCP endpoint is strictly stateless `POST /mcp` (`GET`, `DELETE`, and `HEAD` return `405` with `Allow: POST`).
+- Praxloop undergoes regular internal automated security reviews and regression test checks covering XSS escaping, CSRF, CSP nonces, header hardening, token redaction, and tenant isolation.
+- Praxloop is an independent developer tool and does **not** claim SOC 2 certification or external third-party penetration testing.
+- Contact: `support@praxloop.pro`.

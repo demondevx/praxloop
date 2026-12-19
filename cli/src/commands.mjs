@@ -37,24 +37,26 @@ import {
   readSavedPreferences,
   setSavedPreference,
 } from './prefs.mjs';
+import { extractServerStateFromEnvelope, runSupervisorCommand } from './run.mjs';
 
 export const MAX_LOCAL_EVIDENCE_BYTES = 25_000_000;
 export const MAX_HASH_FILES = 64;
 export const MAX_HASH_TOTAL_BYTES = 250_000_000;
-export const EXPECTED_MCP_SERVER_VERSION = '1.4.0';
+export const EXPECTED_MCP_SERVER_VERSION = '1.5.0';
 export const EXPECTED_MCP_TOOL_COUNT = 22;
 
 export function getPackageVersion() {
   const pkgPath = new URL('../package.json', import.meta.url);
   const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
-  return pkg.version || '0.2.0';
+  return pkg.version || '0.3.0';
 }
 
 export function renderHelpText() {
   return [
-    'praxloop - CLI helper for Praxloop MCP setup, hooks, prefs, diagnostics, and live status',
+    'praxloop - CLI helper for Praxloop MCP setup, supervisor runs, hooks, prefs, diagnostics, and live status',
     '',
     'Usage:',
+    '  praxloop run [options]           Run quota-resilient supervisor loop with multi-CLI failover',
     '  praxloop init [options]          Configure Praxloop MCP in supported coding clients',
     '  praxloop clean [options]         Clean stray .praxloop*.json variants and archive old configs',
     '  praxloop doctor [options]        Check local workspace, hook, prefs, and live /mcp server',
@@ -62,11 +64,31 @@ export function renderHelpText() {
     '  praxloop tail [options]          Stream live /api/sse/:viewId events (with poll fallback)',
     '  praxloop hash <files...>         Compute { path, label, size_bytes, sha256 } JSON',
     '  praxloop open [--dir path]       Open live_dashboard_url from .praxloop.json',
-    '  praxloop status [--dir path]     Show project tracking status (masks project_token)',
+    '  praxloop status [--live]         Show project tracking status (masks project_token)',
     '  praxloop check                   Check local CLIs and https://praxloop.pro/healthz',
     '  praxloop hook-stop               Run Claude Code Stop hook decision check (reads stdin)',
     '  praxloop help                    Show this help message',
     '  praxloop --version               Show CLI version',
+    '',
+    'Run options:',
+    '  --agent <cli>                    Use single CLI (claude, codex, cursor-agent, agy, gemini)',
+    '  --agents <list>                  Comma-separated failover order of CLIs',
+    '  --auto-approve                   Enable cli_auto_approve for unattended runs',
+    '  --visual-review=allow|deny       Override visual_review (also --visual_review:allow|deny)',
+    '  --infinite-loop=allow|deny       Override infinite_loop (also --infinite_loop:allow|deny)',
+    '  --checkpoints=<mode>             Override checkpoints_mode (none, uat, blueprint_and_uat)',
+    '  --retry-minutes <n>              Fallback wait minutes if reset time cannot be parsed (1..1440)',
+    '  --keep-awake / --no-keep-awake   Hold OS wake-lock during cooldown sleep (default: on)',
+    '  --no-wait-on-limit               Exit 1 immediately instead of waiting when all CLIs hit limits',
+    '  --max-failures <n>               Max consecutive non-limit crashes before exit (1..20, default: 3)',
+    '  --dry-run                        Print resolved config and spawn command without running',
+    '  --dir <path>                     Target project directory (default: current directory)',
+    '  --json                           Emit structured JSON events',
+    '',
+    'Status options:',
+    '  --live                           Fetch live server settings and runner_cooldown via MCP',
+    '  --dir <path>                     Target project directory (default: current directory)',
+    '  --json                           Emit machine-readable JSON output',
     '',
     'Init options:',
     '  --client <list>                  Comma-separated targets: claude-code,claude-desktop,cursor,antigravity,codex,gemini',
@@ -102,6 +124,27 @@ export function renderHelpText() {
   ].join('\n');
 }
 
+const VALID_CHECKPOINT_MODES = new Set(['none', 'uat', 'blueprint_and_uat']);
+
+function parsePositiveBoundedInt(raw, flagName, min, max) {
+  if (raw === undefined || raw === null || raw === '') {
+    throw new Error(`Missing value for ${flagName}`);
+  }
+  const parsed = Number.parseInt(String(raw), 10);
+  if (!Number.isFinite(parsed) || String(parsed) !== String(raw).trim() || parsed < min || parsed > max) {
+    throw new Error(`Invalid ${flagName} value "${raw}". Expected integer ${min}..${max}.`);
+  }
+  return parsed;
+}
+
+function parseAllowDenyValue(raw, flagName) {
+  const normalized = String(raw ?? '').trim().toLowerCase();
+  if (normalized !== 'allow' && normalized !== 'deny') {
+    throw new Error(`Invalid ${flagName} value "${raw}". Expected allow or deny.`);
+  }
+  return normalized;
+}
+
 export function parseCliArgs(argv) {
   const positionals = [];
   const flags = {
@@ -120,6 +163,18 @@ export function parseCliArgs(argv) {
     poll: false,
     allowExternal: false,
     intervalMs: null,
+    live: false,
+    agent: null,
+    agents: [],
+    autoApprove: false,
+    visualReview: null,
+    infiniteLoop: null,
+    checkpointsMode: null,
+    retryMinutes: null,
+    keepAwake: true,
+    noWaitOnLimit: false,
+    maxFailures: null,
+    dryRun: false,
     help: false,
     version: false,
   };
@@ -154,6 +209,91 @@ export function parseCliArgs(argv) {
       flags.poll = true;
     } else if (arg === '--allow-external') {
       flags.allowExternal = true;
+    } else if (arg === '--live') {
+      flags.live = true;
+    } else if (arg === '--auto-approve') {
+      flags.autoApprove = true;
+    } else if (arg === '--keep-awake') {
+      flags.keepAwake = true;
+    } else if (arg === '--no-keep-awake') {
+      flags.keepAwake = false;
+    } else if (arg === '--no-wait-on-limit') {
+      flags.noWaitOnLimit = true;
+    } else if (arg === '--dry-run') {
+      flags.dryRun = true;
+    } else if (arg === '--visual_review:allow' || arg === '--visual-review:allow') {
+      flags.visualReview = 'allow';
+    } else if (arg === '--visual_review:deny' || arg === '--visual-review:deny') {
+      flags.visualReview = 'deny';
+    } else if (arg.startsWith('--visual-review=') || arg.startsWith('--visual_review=')) {
+      const val = arg.slice(arg.indexOf('=') + 1);
+      flags.visualReview = parseAllowDenyValue(val, '--visual-review');
+    } else if (arg === '--infinite_loop:allow' || arg === '--infinite-loop:allow') {
+      flags.infiniteLoop = 'allow';
+    } else if (arg === '--infinite_loop:deny' || arg === '--infinite-loop:deny') {
+      flags.infiniteLoop = 'deny';
+    } else if (arg.startsWith('--infinite-loop=') || arg.startsWith('--infinite_loop=')) {
+      const val = arg.slice(arg.indexOf('=') + 1);
+      flags.infiniteLoop = parseAllowDenyValue(val, '--infinite-loop');
+    } else if (arg === '--checkpoints') {
+      const val = argv[++i];
+      if (!val || !VALID_CHECKPOINT_MODES.has(val.trim().toLowerCase())) {
+        throw new Error(`Invalid --checkpoints value "${val || ''}". Expected: none, uat, blueprint_and_uat.`);
+      }
+      flags.checkpointsMode = val.trim().toLowerCase();
+    } else if (arg.startsWith('--checkpoints=')) {
+      const val = arg.slice('--checkpoints='.length).trim().toLowerCase();
+      if (!VALID_CHECKPOINT_MODES.has(val)) {
+        throw new Error(`Invalid --checkpoints value "${val}". Expected: none, uat, blueprint_and_uat.`);
+      }
+      flags.checkpointsMode = val;
+    } else if (arg === '--agent') {
+      const val = argv[++i]?.trim().toLowerCase();
+      if (!val || !SUPPORTED_CLI_BINARIES.includes(val)) {
+        throw new Error(`Invalid --agent value "${val || ''}". Supported: ${SUPPORTED_CLI_BINARIES.join(', ')}`);
+      }
+      flags.agent = val;
+    } else if (arg.startsWith('--agent=')) {
+      const val = arg.slice('--agent='.length).trim().toLowerCase();
+      if (!val || !SUPPORTED_CLI_BINARIES.includes(val)) {
+        throw new Error(`Invalid --agent value "${val}". Supported: ${SUPPORTED_CLI_BINARIES.join(', ')}`);
+      }
+      flags.agent = val;
+    } else if (arg === '--agents') {
+      const val = argv[++i];
+      if (!val) throw new Error('Missing value for --agents');
+      for (const item of val.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)) {
+        if (!SUPPORTED_CLI_BINARIES.includes(item)) {
+          throw new Error(`Invalid --agents entry "${item}". Supported: ${SUPPORTED_CLI_BINARIES.join(', ')}`);
+        }
+        flags.agents.push(item);
+      }
+    } else if (arg.startsWith('--agents=')) {
+      const val = arg.slice('--agents='.length);
+      for (const item of val.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)) {
+        if (!SUPPORTED_CLI_BINARIES.includes(item)) {
+          throw new Error(`Invalid --agents entry "${item}". Supported: ${SUPPORTED_CLI_BINARIES.join(', ')}`);
+        }
+        flags.agents.push(item);
+      }
+    } else if (arg === '--retry-minutes') {
+      flags.retryMinutes = parsePositiveBoundedInt(argv[++i], '--retry-minutes', 1, 1440);
+    } else if (arg.startsWith('--retry-minutes=')) {
+      flags.retryMinutes = parsePositiveBoundedInt(
+        arg.slice('--retry-minutes='.length),
+        '--retry-minutes',
+        1,
+        1440
+      );
+    } else if (arg === '--max-failures') {
+      flags.maxFailures = parsePositiveBoundedInt(argv[++i], '--max-failures', 1, 20);
+    } else if (arg.startsWith('--max-failures=')) {
+      flags.maxFailures = parsePositiveBoundedInt(
+        arg.slice('--max-failures='.length),
+        '--max-failures',
+        1,
+        20
+      );
     } else if (arg === '--interval') {
       const val = argv[++i];
       if (!val) throw new Error('Missing value for --interval');
@@ -1346,6 +1486,26 @@ export async function runCli(argv, io = {}) {
     return 0;
   }
 
+  if (command === 'run') {
+    return await runSupervisorCommand({
+      projectDir,
+      flags,
+      env,
+      platform,
+      fetchImpl,
+      spawnImpl: io.spawnImpl,
+      spawnSyncImpl: io.spawnSyncImpl,
+      now: io.now,
+      tickMs: io.tickMs,
+      pollIntervalMs: io.pollIntervalMs,
+      backoffMs: io.backoffMs,
+      zeroProgressBackoffsMs: io.zeroProgressBackoffsMs,
+      signal: io.signal,
+      stdout,
+      stderr,
+    });
+  }
+
   if (command === 'status') {
     const read = readPraxloopAnchor(projectDir);
     if (!read.ok) {
@@ -1353,6 +1513,117 @@ export async function runCli(argv, io = {}) {
       return 1;
     }
     const a = read.anchor;
+    const maskedToken = maskProjectToken(a.project_token);
+
+    if (flags.live) {
+      const val = validatePraxloopAnchor(a);
+      if (!val.valid) {
+        const reasons = [...val.missing.map((k) => `missing ${k}`), ...val.errors];
+        stderr.write(`Error: Invalid .praxloop.json (${reasons.join('; ')})\n`);
+        return 1;
+      }
+      try {
+        validateEndpointUrl(a.endpoint);
+      } catch (err) {
+        stderr.write(
+          `Error: Invalid endpoint in .praxloop.json (${redactSecrets(err instanceof Error ? err.message : String(err), [a.project_token])})\n`
+        );
+        return 1;
+      }
+
+      let envelope;
+      try {
+        try {
+          const rpcRes = await callMcpJsonRpc(
+            a.endpoint,
+            {
+              jsonrpc: '2.0',
+              id: 'status-live-report',
+              method: 'tools/call',
+              params: {
+                name: 'get_project_report',
+                arguments: { project_token: a.project_token },
+              },
+            },
+            { fetchImpl, timeoutMs: 8000 }
+          );
+          envelope = extractLoopEnvelopeFromMcpResult(rpcRes);
+        } catch {
+          const rpcRes = await callMcpJsonRpc(
+            a.endpoint,
+            {
+              jsonrpc: '2.0',
+              id: 'status-live-next',
+              method: 'tools/call',
+              params: {
+                name: 'get_next_step',
+                arguments: { project_token: a.project_token },
+              },
+            },
+            { fetchImpl, timeoutMs: 8000 }
+          );
+          envelope = extractLoopEnvelopeFromMcpResult(rpcRes);
+        }
+      } catch (err) {
+        const msg = redactSecrets(err instanceof Error ? err.message : String(err), [a.project_token]);
+        stderr.write(`Error: Failed to fetch live status (${msg})\n`);
+        return 1;
+      }
+
+      if (envelope?.recovery?.error_code === 'NOT_FOUND') {
+        stderr.write('Error: Project token was not found on server.\n');
+        return 1;
+      }
+
+      const live = extractServerStateFromEnvelope(envelope);
+      const livePayload = {
+        anchor_path: read.anchorPath,
+        view_id: a.view_id || null,
+        domain_pack: a.domain_pack || null,
+        endpoint: a.endpoint || null,
+        live_dashboard_url: a.live_dashboard_url || null,
+        project_token: maskedToken,
+        phase: live.phase,
+        cycle: live.improvement_cycle ?? live.loop_iteration ?? 1,
+        infinite_loop: live.infinite_loop,
+        visual_review: live.visual_review_enabled,
+        active_rule_packs: live.active_rule_packs,
+        checkpoints_mode: live.checkpoints_mode,
+        enabled_clis: live.enabled_clis,
+        cli_role_mapping: live.cli_role_mapping,
+        paused: live.paused,
+        runner_cooldown: live.runner_cooldown,
+      };
+
+      if (flags.json) {
+        stdout.write(
+          redactSecrets(JSON.stringify(livePayload, null, 2), [a.project_token]) + '\n'
+        );
+        return 0;
+      }
+
+      const lines = [
+        `Anchor file:       ${read.anchorPath}`,
+        `View ID:           ${livePayload.view_id || '(not set)'}`,
+        `Project Type:      ${livePayload.domain_pack || '(not set)'}`,
+        `Endpoint:          ${livePayload.endpoint || '(not set)'}`,
+        `Tracker URL:       ${livePayload.live_dashboard_url || '(not set)'}`,
+        `Project Token:     ${maskedToken}`,
+        `phase:             ${livePayload.phase || '(unknown)'}`,
+        `cycle:             ${livePayload.cycle}`,
+        `infinite_loop:     ${livePayload.infinite_loop}`,
+        `visual_review:     ${livePayload.visual_review}`,
+        `active_rule_packs: ${livePayload.active_rule_packs.length > 0 ? livePayload.active_rule_packs.join(', ') : 'none'}`,
+        `checkpoints_mode:  ${livePayload.checkpoints_mode || 'none'}`,
+        `enabled_clis:      ${livePayload.enabled_clis.length > 0 ? livePayload.enabled_clis.join(', ') : 'none'}`,
+        `cli_role_mapping:  ${Object.keys(livePayload.cli_role_mapping).length > 0 ? JSON.stringify(livePayload.cli_role_mapping) : '{}'}`,
+        `paused:            ${livePayload.paused}`,
+        `runner_cooldown:   ${livePayload.runner_cooldown ? JSON.stringify(livePayload.runner_cooldown) : 'none'}`,
+      ];
+      stdout.write(redactSecrets(lines.join('\n') + '\n', [a.project_token]));
+      return 0;
+    }
+
     if (flags.json) {
       stdout.write(
         JSON.stringify(
@@ -1362,7 +1633,7 @@ export async function runCli(argv, io = {}) {
             domain_pack: a.domain_pack || null,
             endpoint: a.endpoint || null,
             live_dashboard_url: a.live_dashboard_url || null,
-            project_token: maskProjectToken(a.project_token),
+            project_token: maskedToken,
           },
           null,
           2
@@ -1377,7 +1648,7 @@ export async function runCli(argv, io = {}) {
     stdout.write(
       `Tracker URL:    ${typeof a.live_dashboard_url === 'string' && a.live_dashboard_url ? a.live_dashboard_url : '(not set)'}\n`
     );
-    stdout.write(`Project Token:  ${maskProjectToken(a.project_token)}\n`);
+    stdout.write(`Project Token:  ${maskedToken}\n`);
     return 0;
   }
 

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -18,6 +18,17 @@ import {
   PRAXLOOP_MCP_URL,
 } from '../src/config.mjs';
 import { evaluateStopHookEnvelope, runStopHook } from '../src/hook.mjs';
+import {
+  buildAgentSpawnSpec,
+  buildSupervisorPrompt,
+  detectContextOrTurnLimit,
+  killProcessTree,
+  parseRateLimitSignal,
+  parseResetTimestamp,
+  resolveAgentOrder,
+  shouldExitSupervisor,
+  unwrapWindowsCmdShim,
+} from '../src/run.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const BIN_PATH = path.resolve(__dirname, '../bin/praxloop.mjs');
@@ -72,9 +83,10 @@ function readReqBody(req) {
 
 test('--version and help output via CLI entrypoint', () => {
   const ver = execFileSync(process.execPath, [BIN_PATH, '--version'], { encoding: 'utf8' }).trim();
-  assert.equal(ver, '0.2.0');
+  assert.equal(ver, '0.3.0');
 
   const help = execFileSync(process.execPath, [BIN_PATH, 'help'], { encoding: 'utf8' });
+  assert.match(help, /praxloop run/);
   assert.match(help, /praxloop init/);
   assert.match(help, /praxloop clean/);
   assert.match(help, /praxloop doctor/);
@@ -630,7 +642,7 @@ test('installed .claude/hooks/praxloop-stop.mjs script blocks/allows via real HT
 test('doctor verifies Node, .praxloop.json, hygiene, gitignore, references, prefs, Stop hook, and live /healthz + /mcp', async (t) => {
   const { projectDir, homeDir } = makeTempWorkspace(t);
   const secretToken = 'pxl_doctortoken0123456789abcdef0123456789abcdef';
-  let mcpVersion = '1.4.0';
+  let mcpVersion = '1.5.0';
   let mcpToolsCount = 22;
 
   const baseUrl = await startMockServer(t, async (req, res) => {
@@ -723,7 +735,7 @@ test('doctor verifies Node, .praxloop.json, hygiene, gitignore, references, pref
   assert.equal(report.errors, 0);
   const remoteMcp = report.checks.find((c) => c.name === 'remote_mcp');
   assert.equal(remoteMcp.status, 'ok');
-  assert.equal(remoteMcp.extra.version, '1.4.0');
+  assert.equal(remoteMcp.extra.version, '1.5.0');
   assert.equal(remoteMcp.extra.tool_count, 22);
 
   // Mismatch tool count & stray root file -> exit 1
@@ -1291,4 +1303,1097 @@ test('JSON config parsers strip prototype-pollution keys cleanly', () => {
   assert.equal(Object.prototype.hasOwnProperty.call(merged, 'prototype'), false);
   assert.equal({}.polluted, undefined);
   assert.equal(merged.theme, 'light');
+});
+
+function writeAnchor(projectDir, baseUrl, token = 'pxl_runsecret0123456789abcdef0123456789abcdef') {
+  const anchor = {
+    project_token: token,
+    view_id: 'view_run_1',
+    live_dashboard_url: `${baseUrl}/p/view_run_1`,
+    endpoint: `${baseUrl}/mcp`,
+    domain_pack: 'web_saas',
+  };
+  const anchorPath = path.join(projectDir, '.praxloop.json');
+  fs.writeFileSync(anchorPath, JSON.stringify(anchor, null, 2), 'utf8');
+  return { anchor, anchorPath };
+}
+
+function makeFakeExecutable(binDir, name, scriptBody) {
+  const jsPath = path.join(binDir, `${name}-entry.mjs`);
+  fs.writeFileSync(jsPath, scriptBody, 'utf8');
+  if (process.platform === 'win32') {
+    const cmdPath = path.join(binDir, `${name}.cmd`);
+    const cmdShim = [
+      '@ECHO off',
+      'SETLOCAL',
+      'SET dp0=%~dp0',
+      `"%dp0%\\node.exe" "%dp0%\\${name}-entry.mjs" %*`,
+    ].join('\r\n');
+    fs.writeFileSync(cmdPath, cmdShim, 'utf8');
+    return { binPath: cmdPath, entryPath: jsPath };
+  }
+  const shPath = path.join(binDir, name);
+  fs.writeFileSync(shPath, `#!/usr/bin/env node\n${scriptBody}`, { mode: 0o755 });
+  return { binPath: shPath, entryPath: jsPath };
+}
+
+test('status --live prints live server settings without leaking project_token or modifying .praxloop.json', async (t) => {
+  const { projectDir, homeDir } = makeTempWorkspace(t);
+  const secretToken = 'pxl_livestatussecret0123456789abcdef01234567';
+  const liveSnapshot = {
+    phase: 'PHASE_2_MILESTONE_BUILD',
+    loop_status: 'MUST_CONTINUE',
+    state_snapshot: {
+      loop_iteration: 7,
+      improvement_cycle: 2,
+      infinite_loop: true,
+      visual_review_enabled: true,
+      active_rule_packs: ['clean-ui', 'security-hardened'],
+      checkpoints_mode: 'uat',
+      enabled_clis: ['claude', 'codex'],
+      cli_role_mapping: { coding: 'claude', qa_audit: 'codex' },
+      paused: false,
+      runner_cooldown: {
+        active: true,
+        agent: 'claude',
+        reset_at: '2026-12-19T12:00:00.000Z',
+        reason: 'Usage limit reached',
+        failover_agent: 'codex',
+        updated_at: '2026-12-19T08:00:00.000Z',
+      },
+    },
+  };
+
+  let failReportOnce = false;
+  const baseUrl = await startMockServer(t, async (req, res) => {
+    if (req.url === '/mcp' && req.method === 'POST') {
+      const body = JSON.parse(await readReqBody(req));
+      if (body.params?.name === 'get_project_report' && failReportOnce) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: body.id, error: { code: -32601, message: 'Method not found' } }));
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ jsonrpc: '2.0', id: body.id, result: { structuredContent: liveSnapshot } }));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  const { anchorPath } = writeAnchor(projectDir, baseUrl, secretToken);
+  const originalAnchorRaw = fs.readFileSync(anchorPath, 'utf8');
+
+  const outText = makeStreamCapture();
+  const errText = makeStreamCapture();
+  const codeText = await runCli(['status', '--live', '--dir', projectDir], {
+    stdout: outText.stream,
+    stderr: errText.stream,
+    cwd: projectDir,
+    homeDir,
+  });
+  assert.equal(codeText, 0, errText.read());
+  const text = outText.read();
+  assert.match(text, /phase:\s+PHASE_2_MILESTONE_BUILD/);
+  assert.match(text, /cycle:\s+2/);
+  assert.match(text, /infinite_loop:\s+true/);
+  assert.match(text, /visual_review:\s+true/);
+  assert.match(text, /active_rule_packs:\s+clean-ui, security-hardened/);
+  assert.match(text, /checkpoints_mode:\s+uat/);
+  assert.match(text, /enabled_clis:\s+claude, codex/);
+  assert.match(text, /cli_role_mapping:/);
+  assert.match(text, /paused:\s+false/);
+  assert.match(text, /runner_cooldown:/);
+  assert.equal(text.includes(secretToken), false);
+  assert.equal(fs.readFileSync(anchorPath, 'utf8'), originalAnchorRaw);
+
+  // Fallback to get_next_step + --json output
+  failReportOnce = true;
+  const outJson = makeStreamCapture();
+  const codeJson = await runCli(['status', '--live', '--json', '--dir', projectDir], {
+    stdout: outJson.stream,
+    stderr: errText.stream,
+    cwd: projectDir,
+    homeDir,
+  });
+  assert.equal(codeJson, 0, errText.read());
+  const parsed = JSON.parse(outJson.read());
+  assert.equal(parsed.phase, 'PHASE_2_MILESTONE_BUILD');
+  assert.equal(parsed.cycle, 2);
+  assert.equal(parsed.infinite_loop, true);
+  assert.equal(parsed.visual_review, true);
+  assert.deepEqual(parsed.active_rule_packs, ['clean-ui', 'security-hardened']);
+  assert.equal(parsed.checkpoints_mode, 'uat');
+  assert.deepEqual(parsed.enabled_clis, ['claude', 'codex']);
+  assert.deepEqual(parsed.cli_role_mapping, { coding: 'claude', qa_audit: 'codex' });
+  assert.equal(parsed.paused, false);
+  assert.equal(parsed.runner_cooldown.failover_agent, 'codex');
+  assert.equal(outJson.read().includes(secretToken), false);
+  assert.equal(fs.readFileSync(anchorPath, 'utf8'), originalAnchorRaw);
+});
+
+test('parseRateLimitSignal detects provider limits and guards against false positives on long exit-0 outputs', () => {
+  // Long exit-0 output with incidental "429" and "rate limit" in middle test output -> NOT a rate limit
+  const middleNoise = Array.from({ length: 50 }, (_, idx) =>
+    idx === 10
+      ? 'PASS test/rate-limiter.test.mjs: returns HTTP 429 on rate limit exceeded'
+      : `test line ${idx} ok ${'x'.repeat(60)}`
+  ).join('\n');
+  assert.equal(
+    parseRateLimitSignal({ exitCode: 0, stdout: middleNoise, stderr: '' }).isRateLimit,
+    false
+  );
+
+  // Explicit provider limit in trailing 15 lines even with exitCode 0 -> detected
+  const trailingLimit = `${middleNoise}\nYou've hit your limit · resets 3:30pm (UTC)\n`;
+  assert.equal(
+    parseRateLimitSignal({ exitCode: 0, stdout: trailingLimit, stderr: '' }).isRateLimit,
+    true
+  );
+
+  // Explicit limits in stderr across providers
+  for (const msg of [
+    'Error: You have hit your usage limit. Resets at 2026-12-19T18:00:00Z',
+    'API error: rate_limit_exceeded (429 Too Many Requests)',
+    'google.api_core.exceptions.ResourceExhausted: RESOURCE_EXHAUSTED quota exceeded',
+    'You are out of extra usage for now; try again in 45 minutes',
+  ]) {
+    assert.equal(parseRateLimitSignal({ exitCode: 1, stdout: '', stderr: msg }).isRateLimit, true);
+  }
+});
+
+test('parseResetTimestamp handles all 4 reset timestamp formats + 60s buffer + --retry-minutes fallback', () => {
+  const nowMs = Date.UTC(2026, 11, 19, 10, 0, 0); // 2026-12-19T10:00:00Z
+
+  // 1. Unix epoch (10-digit seconds and 13-digit ms) + 60s buffer
+  const targetSec = Math.floor((nowMs + 3600_000) / 1000);
+  const resEpochSec = parseResetTimestamp(`Usage limit resets at ${targetSec}`, { nowMs });
+  assert.equal(resEpochSec.source, 'epoch');
+  assert.equal(resEpochSec.usedFallback, false);
+  assert.equal(resEpochSec.resetAtMs, targetSec * 1000 + 60_000);
+
+  const targetMs = nowMs + 7200_000;
+  const resEpochMs = parseResetTimestamp(`retry_at=${targetMs}`, { nowMs });
+  assert.equal(resEpochMs.source, 'epoch');
+  assert.equal(resEpochMs.resetAtMs, targetMs + 60_000);
+
+  // 2. ISO / UTC timestamps + 60s buffer
+  const resIso = parseResetTimestamp('Quota resets at 2026-12-19T14:30:00Z', { nowMs });
+  assert.equal(resIso.source, 'iso');
+  assert.equal(resIso.resetAtMs, Date.UTC(2026, 11, 19, 14, 30, 0) + 60_000);
+
+  const resSpaceUtc = parseResetTimestamp('Limit clears 2026-12-19 15:15 UTC', { nowMs });
+  assert.equal(resSpaceUtc.source, 'iso_utc');
+  assert.equal(resSpaceUtc.resetAtMs, Date.UTC(2026, 11, 19, 15, 15, 0) + 60_000);
+
+  // 3. Relative spans + 60s buffer
+  const resRel = parseResetTimestamp('Please try again in 4h 12m', { nowMs });
+  assert.equal(resRel.source, 'relative');
+  assert.equal(resRel.resetAtMs, nowMs + (4 * 3600 + 12 * 60) * 1000 + 60_000);
+
+  const resRelSec = parseResetTimestamp('retry after 120s', { nowMs });
+  assert.equal(resRelSec.source, 'relative');
+  assert.equal(resRelSec.resetAtMs, nowMs + 120_000 + 60_000);
+
+  // 4. Clock times including IANA timezone (America/New_York is UTC-5 on Dec 19)
+  // 10:00 UTC = 05:00 EST -> "at 5pm (America/New_York)" = 17:00 EST = 22:00 UTC same day + 60s
+  const resNy = parseResetTimestamp('You hit your limit, resets at 5pm (America/New_York)', { nowMs });
+  assert.equal(resNy.source, 'clock');
+  assert.equal(resNy.resetAtMs, Date.UTC(2026, 11, 19, 22, 0, 0) + 60_000);
+
+  // If clock time already passed today in zone, advances +1 calendar day
+  // 10:00 UTC -> "at 09:30 UTC" has passed -> next day 2026-12-20T09:30:00Z + 60s
+  const resUtcPassed = parseResetTimestamp('Resets at 09:30 UTC', { nowMs });
+  assert.equal(resUtcPassed.source, 'clock');
+  assert.equal(resUtcPassed.resetAtMs, Date.UTC(2026, 11, 20, 9, 30, 0) + 60_000);
+
+  // Fallback to --retry-minutes when unparseable
+  const resFallback = parseResetTimestamp('Rate limit hit with no timestamp', {
+    nowMs,
+    retryMinutes: 25,
+  });
+  assert.equal(resFallback.usedFallback, true);
+  assert.equal(resFallback.resetAtMs, nowMs + 25 * 60_000);
+});
+
+test('buildAgentSpawnSpec and unwrapWindowsCmdShim enforce safe argv, single-line prompts, and shell:false', (t) => {
+  const { binDir } = makeTempWorkspace(t);
+  const targetJs = path.join(binDir, 'node_modules', 'fake-cli', 'cli.js');
+  fs.mkdirSync(path.dirname(targetJs), { recursive: true });
+  fs.writeFileSync(targetJs, 'console.log("ok");\n', 'utf8');
+
+  const shimCmd = path.join(binDir, 'claude.cmd');
+  fs.writeFileSync(
+    shimCmd,
+    `@ECHO off\r\n"%dp0%\\node_modules\\fake-cli\\cli.js" %*\r\n`,
+    'utf8'
+  );
+  const unwrapped = unwrapWindowsCmdShim(shimCmd);
+  assert.equal(unwrapped.unwrapped, true);
+  assert.equal(unwrapped.command, process.execPath);
+  assert.deepEqual(unwrapped.argsPrefix, [targetJs]);
+
+  // Un-unwrappable .cmd falls back cleanly to cmd.exe /d /s /c
+  const customCmd = path.join(binDir, 'custom.cmd');
+  fs.writeFileSync(customCmd, '@ECHO off\r\necho hello\r\n', 'utf8');
+  const fallback = unwrapWindowsCmdShim(customCmd);
+  assert.equal(fallback.unwrapped, false);
+  assert.deepEqual(fallback.argsPrefix, ['/d', '/s', '/c', customCmd]);
+
+  // Claude spec: flags before -p, no embedded quotes in --disallowedTools, single-line prompt
+  const claudeSpec = buildAgentSpawnSpec('claude', {
+    prompt: 'Line one\nLine two',
+    autoApprove: true,
+    resolvedPath: shimCmd,
+    platform: 'win32',
+  });
+  assert.equal(claudeSpec.shell, false);
+  assert.equal(claudeSpec.command, process.execPath);
+  assert.equal(claudeSpec.args[0], targetJs);
+  assert.ok(claudeSpec.args.includes('--dangerously-skip-permissions'));
+  const disallowedIdx = claudeSpec.args.indexOf('--disallowedTools');
+  assert.ok(disallowedIdx !== -1);
+  assert.equal(claudeSpec.args[disallowedIdx + 1].includes('"'), false);
+  assert.equal(claudeSpec.args[claudeSpec.args.length - 2], '-p');
+  assert.equal(claudeSpec.args[claudeSpec.args.length - 1], 'Line one Line two');
+  assert.equal(claudeSpec.env.PRAXLOOP_SUPERVISOR_UNSAFE_BLOCK, '1');
+
+  // Codex spec: exec --full-auto, never --dangerously-bypass-approvals-and-sandbox
+  const codexSpec = buildAgentSpawnSpec('codex', {
+    prompt: 'Do work',
+    autoApprove: true,
+    resolvedPath: '/usr/bin/codex',
+    platform: 'linux',
+  });
+  assert.deepEqual(codexSpec.args, ['exec', '--full-auto', 'Do work']);
+  assert.equal(codexSpec.args.includes('--dangerously-bypass-approvals-and-sandbox'), false);
+});
+
+test('run applies overrides via control_project, fails over immediately between CLIs, reports /api/runner/status, and masks tokens in logs', async (t) => {
+  const { projectDir, homeDir, binDir } = makeTempWorkspace(t);
+  const secretToken = 'pxl_failoversecret0123456789abcdef0123456789';
+
+  makeFakeExecutable(
+    binDir,
+    'claude',
+    `
+    console.error("You've hit your limit · resets at 5pm (UTC)");
+    process.exit(1);
+    `
+  );
+  makeFakeExecutable(
+    binDir,
+    'codex',
+    `
+    import fs from 'node:fs';
+    import path from 'node:path';
+    const anchor = JSON.parse(fs.readFileSync(path.join(process.cwd(), '.praxloop.json'), 'utf8'));
+    await fetch(anchor.endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 'codex-step',
+        method: 'tools/call',
+        params: { name: 'get_next_step', arguments: { project_token: anchor.project_token } },
+      }),
+    });
+    console.log('Completed milestone cleanly for ' + anchor.project_token);
+    process.exit(0);
+    `
+  );
+
+  let phase = 'PHASE_2_MILESTONE_BUILD';
+  let loopStatus = 'MUST_CONTINUE';
+  let loopIteration = 3;
+  let infiniteLoop = false;
+  let visualReview = false;
+  let checkpointsMode = 'none';
+  let enabledClis = ['claude', 'codex'];
+  let cliAutoApprove = false;
+  const controlCalls = [];
+  const runnerStatusCalls = [];
+
+  const baseUrl = await startMockServer(t, async (req, res) => {
+    if (req.url === '/api/runner/status' && req.method === 'POST') {
+      assert.equal(req.headers.authorization, `Bearer ${secretToken}`);
+      const body = JSON.parse(await readReqBody(req));
+      runnerStatusCalls.push(body);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, runner_cooldown: body.active ? body : null }));
+      return;
+    }
+
+    if (req.url === '/mcp' && req.method === 'POST') {
+      const body = JSON.parse(await readReqBody(req));
+      const toolName = body.params?.name;
+      const toolArgs = body.params?.arguments || {};
+
+      if (toolName === 'control_project') {
+        controlCalls.push(toolArgs);
+        if (toolArgs.action === 'use') {
+          if (Array.isArray(toolArgs.enabled_clis)) enabledClis = toolArgs.enabled_clis;
+          if (toolArgs.cli_auto_approve === true) cliAutoApprove = true;
+          if (toolArgs.features?.includes('visual_review')) visualReview = true;
+        } else if (toolArgs.action === 'skip') {
+          if (toolArgs.features?.includes('infinite_loop')) infiniteLoop = false;
+        } else if (toolArgs.action === 'set_checkpoints') {
+          checkpointsMode = toolArgs.checkpoints_mode;
+        }
+      } else if (toolName === 'get_next_step') {
+        // Codex calls get_next_step -> advance project to PRODUCTION_COMPLETE
+        phase = 'PRODUCTION_COMPLETE';
+        loopStatus = 'PRODUCTION_COMPLETE';
+        loopIteration += 1;
+      }
+
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: body.id,
+          result: {
+            structuredContent: {
+              phase,
+              loop_status: loopStatus,
+              next_required_tool: 'submit_milestone_build',
+              state_snapshot: {
+                loop_iteration: loopIteration,
+                enabled_clis: enabledClis,
+                detected_clis: ['claude', 'codex'],
+                cli_role_mapping: { coding: 'claude', qa_audit: 'codex' },
+                cli_auto_approve: cliAutoApprove,
+                infinite_loop: infiniteLoop,
+                visual_review_enabled: visualReview,
+                checkpoints_mode: checkpointsMode,
+                paused: false,
+              },
+            },
+          },
+        })
+      );
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  writeAnchor(projectDir, baseUrl, secretToken);
+  const out = makeStreamCapture();
+  const err = makeStreamCapture();
+  const code = await runCli(
+    [
+      'run',
+      '--dir',
+      projectDir,
+      '--auto-approve',
+      '--visual_review:allow',
+      '--infinite_loop:deny',
+      '--checkpoints=uat',
+    ],
+    {
+      stdout: out.stream,
+      stderr: err.stream,
+      cwd: projectDir,
+      homeDir,
+      env: { ...process.env, PATH: binDir, PATHEXT: '.CMD;.EXE' },
+    }
+  );
+
+  assert.equal(code, 0, err.read() + out.read());
+  assert.equal(controlCalls.some((c) => c.action === 'use' && c.cli_auto_approve === true && c.detected_clis.length > 0), true);
+  assert.equal(controlCalls.some((c) => c.action === 'skip' && c.features.includes('infinite_loop')), true);
+  assert.equal(controlCalls.some((c) => c.action === 'set_checkpoints' && c.checkpoints_mode === 'uat'), true);
+  assert.equal(runnerStatusCalls.some((r) => r.active === true && r.agent === 'claude' && r.failover_agent === 'codex'), true);
+  assert.equal(out.read().includes(secretToken), false);
+  assert.equal(err.read().includes(secretToken), false);
+
+  const logsDir = path.join(projectDir, '.praxloop', 'logs');
+  const logFiles = fs.readdirSync(logsDir);
+  assert.equal(logFiles.length, 1);
+  const logText = fs.readFileSync(path.join(logsDir, logFiles[0]), 'utf8');
+  assert.match(logText, /pxl_\*\*\*/);
+  assert.equal(logText.includes(secretToken), false);
+});
+
+test('run sleeps across all-agent cooldown with 60s polling, wakes to resume, and honors --no-wait-on-limit & sleep cancel', async (t) => {
+  const { projectDir, homeDir, binDir } = makeTempWorkspace(t);
+  const secretToken = 'pxl_sleeptesttoken0123456789abcdef0123456789';
+
+  let attempts = 0;
+  makeFakeExecutable(
+    binDir,
+    'claude',
+    `
+    import fs from 'node:fs';
+    import path from 'node:path';
+    const counterFile = path.join(process.cwd(), 'attempts.txt');
+    const count = fs.existsSync(counterFile) ? Number(fs.readFileSync(counterFile, 'utf8')) : 0;
+    fs.writeFileSync(counterFile, String(count + 1));
+    if (count === 0) {
+      console.error('Usage limit reached, try again in 2m');
+      process.exit(1);
+    }
+    console.log('Resumed after cooldown');
+    process.exit(0);
+    `
+  );
+
+  let fakeNow = Date.UTC(2026, 11, 19, 10, 0, 0);
+  let phase = 'PHASE_2_MILESTONE_BUILD';
+  let loopStatus = 'MUST_CONTINUE';
+  let loopIteration = 1;
+  let reportCalls = 0;
+  const statusHistory = [];
+
+  const baseUrl = await startMockServer(t, async (req, res) => {
+    if (req.url === '/api/runner/status' && req.method === 'POST') {
+      statusHistory.push(JSON.parse(await readReqBody(req)));
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true }));
+      return;
+    }
+    if (req.url === '/mcp' && req.method === 'POST') {
+      const body = JSON.parse(await readReqBody(req));
+      if (body.params?.name === 'get_project_report') {
+        reportCalls += 1;
+        // On second run (after wake), mark complete
+        if (fs.existsSync(path.join(projectDir, 'attempts.txt')) && Number(fs.readFileSync(path.join(projectDir, 'attempts.txt'), 'utf8')) >= 2) {
+          phase = 'PRODUCTION_COMPLETE';
+          loopStatus = 'PRODUCTION_COMPLETE';
+          loopIteration = 2;
+        }
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: body.id,
+          result: {
+            structuredContent: {
+              phase,
+              loop_status: loopStatus,
+              state_snapshot: {
+                loop_iteration: loopIteration,
+                enabled_clis: ['claude'],
+                detected_clis: ['claude'],
+                paused: false,
+              },
+            },
+          },
+        })
+      );
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  writeAnchor(projectDir, baseUrl, secretToken);
+
+  // 1. --no-wait-on-limit exits 1 immediately
+  const noWaitOut = makeStreamCapture();
+  const noWaitCode = await runCli(
+    ['run', '--dir', projectDir, '--agent', 'claude', '--no-wait-on-limit', '--no-keep-awake'],
+    {
+      stdout: noWaitOut.stream,
+      stderr: makeStreamCapture().stream,
+      cwd: projectDir,
+      homeDir,
+      env: { ...process.env, PATH: binDir, PATHEXT: '.CMD;.EXE' },
+      now: () => fakeNow,
+    }
+  );
+  assert.equal(noWaitCode, 1);
+
+  // Reset attempt counter and run full sleep + poll + wake + resume
+  fs.unlinkSync(path.join(projectDir, 'attempts.txt'));
+  reportCalls = 0;
+  statusHistory.length = 0;
+  const out = makeStreamCapture();
+  const code = await runCli(['run', '--dir', projectDir, '--agent', 'claude', '--no-keep-awake'], {
+    stdout: out.stream,
+    stderr: makeStreamCapture().stream,
+    cwd: projectDir,
+    homeDir,
+    env: { ...process.env, PATH: binDir, PATHEXT: '.CMD;.EXE' },
+    now: () => {
+      // Advance 65s each time clock is checked during sleep so 1 tick polls and 3 ticks wake past 180s
+      if (statusHistory.some((s) => s.active === true)) {
+        fakeNow += 65_000;
+      }
+      return fakeNow;
+    },
+    tickMs: 5,
+    pollIntervalMs: 60_000,
+  });
+  assert.equal(code, 0, out.read());
+  assert.ok(reportCalls >= 3, 'expected sleep polling calls');
+  assert.equal(statusHistory[0].active, true);
+  assert.equal(statusHistory[statusHistory.length - 1].active, false);
+  assert.match(out.read(), /Resumed after cooldown/);
+});
+
+test('run handles context-window/turn-cap recovery, 3-crash limit, zero-progress spin guard, missing binary failover, and Infinite Loop exit rules', async (t) => {
+  const { projectDir, homeDir, binDir } = makeTempWorkspace(t);
+  const secretToken = 'pxl_recoverytest0123456789abcdef0123456789ab';
+
+  // 1. Context-window / turn-cap recovery across 4 runs (exceeds maxFailures=3) then completes
+  makeFakeExecutable(
+    binDir,
+    'claude',
+    `
+    import fs from 'node:fs';
+    import path from 'node:path';
+    const f = path.join(process.cwd(), 'ctx-count.txt');
+    const n = fs.existsSync(f) ? Number(fs.readFileSync(f, 'utf8')) : 0;
+    fs.writeFileSync(f, String(n + 1));
+    if (n < 4) {
+      console.error('Error: Reached the maximum number of turns');
+      process.exit(1);
+    }
+    console.log('Done after context resets');
+    process.exit(0);
+    `
+  );
+
+  let phase = 'PHASE_2_MILESTONE_BUILD';
+  let loopStatus = 'MUST_CONTINUE';
+  let loopIteration = 1;
+  let infiniteLoop = false;
+  let paused = false;
+
+  const baseUrl = await startMockServer(t, async (req, res) => {
+    if (req.url === '/mcp' && req.method === 'POST') {
+      const body = JSON.parse(await readReqBody(req));
+      const ctxCount = fs.existsSync(path.join(projectDir, 'ctx-count.txt'))
+        ? Number(fs.readFileSync(path.join(projectDir, 'ctx-count.txt'), 'utf8'))
+        : 0;
+      if (ctxCount >= 5 && phase === 'PHASE_2_MILESTONE_BUILD') {
+        phase = 'PRODUCTION_COMPLETE';
+        loopStatus = 'PRODUCTION_COMPLETE';
+        loopIteration = 2;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: body.id,
+          result: {
+            structuredContent: {
+              phase,
+              loop_status: loopStatus,
+              state_snapshot: {
+                loop_iteration: loopIteration,
+                enabled_clis: ['claude'],
+                detected_clis: ['claude'],
+                infinite_loop: infiniteLoop,
+                paused,
+              },
+            },
+          },
+        })
+      );
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  writeAnchor(projectDir, baseUrl, secretToken);
+  const ctxCode = await runCli(['run', '--dir', projectDir, '--agent', 'claude', '--no-keep-awake'], {
+    stdout: makeStreamCapture().stream,
+    stderr: makeStreamCapture().stream,
+    cwd: projectDir,
+    homeDir,
+    env: { ...process.env, PATH: binDir, PATHEXT: '.CMD;.EXE' },
+    backoffMs: 1,
+  });
+  assert.equal(ctxCode, 0);
+
+  // 2. Missing primary binary ("codex" missing, "claude" installed) -> immediate failover without crash
+  fs.unlinkSync(path.join(projectDir, 'ctx-count.txt'));
+  phase = 'PHASE_2_MILESTONE_BUILD';
+  loopStatus = 'MUST_CONTINUE';
+  const missingFailoverCode = await runCli(
+    ['run', '--dir', projectDir, '--agents', 'codex,claude', '--no-keep-awake'],
+    {
+      stdout: makeStreamCapture().stream,
+      stderr: makeStreamCapture().stream,
+      cwd: projectDir,
+      homeDir,
+      env: { ...process.env, PATH: binDir, PATHEXT: '.CMD;.EXE' },
+    }
+  );
+  assert.equal(missingFailoverCode, 0);
+
+  // 3. 3-crash limit stops with exit 1
+  fs.unlinkSync(path.join(projectDir, 'ctx-count.txt'));
+  makeFakeExecutable(binDir, 'gemini', `console.error('unexpected crash'); process.exit(2);`);
+  phase = 'PHASE_2_MILESTONE_BUILD';
+  loopStatus = 'MUST_CONTINUE';
+  const crashErr = makeStreamCapture();
+  const crashCode = await runCli(['run', '--dir', projectDir, '--agent', 'gemini', '--no-keep-awake'], {
+    stdout: makeStreamCapture().stream,
+    stderr: crashErr.stream,
+    cwd: projectDir,
+    homeDir,
+    env: { ...process.env, PATH: binDir, PATHEXT: '.CMD;.EXE' },
+    backoffMs: 1,
+  });
+  assert.equal(crashCode, 1);
+  assert.match(crashErr.read(), /3 consecutive non-limit/);
+
+  // 4. Zero-progress exit-0 spin guard stops with exit 1 after 3 spins
+  makeFakeExecutable(binDir, 'agy', `console.log('did nothing'); process.exit(0);`);
+  const spinErr = makeStreamCapture();
+  const spinCode = await runCli(['run', '--dir', projectDir, '--agent', 'agy', '--no-keep-awake'], {
+    stdout: makeStreamCapture().stream,
+    stderr: spinErr.stream,
+    cwd: projectDir,
+    homeDir,
+    env: { ...process.env, PATH: binDir, PATHEXT: '.CMD;.EXE' },
+    zeroProgressBackoffsMs: [1, 1],
+  });
+  assert.equal(spinCode, 1);
+  assert.match(spinErr.read(), /zero-progress exit-0/);
+
+  // 5. Normal-mode vs Infinite Loop exit conditions unit & integration checks
+  assert.equal(
+    shouldExitSupervisor({
+      phase: 'PRODUCTION_COMPLETE',
+      loop_status: 'PRODUCTION_COMPLETE',
+      state_snapshot: { infinite_loop: false, paused: false },
+    }).exit,
+    true
+  );
+  assert.equal(
+    shouldExitSupervisor({
+      phase: 'PRODUCTION_COMPLETE',
+      loop_status: 'PRODUCTION_COMPLETE',
+      state_snapshot: { infinite_loop: true, paused: false },
+    }).exit,
+    false
+  );
+  assert.equal(
+    shouldExitSupervisor({
+      phase: 'AWAITING_USER_ACCEPTANCE',
+      loop_status: 'AWAITING_USER_ACCEPTANCE',
+      state_snapshot: { infinite_loop: true, paused: false },
+    }).exit,
+    false
+  );
+  assert.equal(
+    shouldExitSupervisor({
+      phase: 'AWAITING_CREDENTIALS',
+      loop_status: 'AWAITING_CREDENTIALS',
+      state_snapshot: { infinite_loop: true, paused: false },
+    }).exit,
+    true
+  );
+  assert.equal(
+    shouldExitSupervisor({
+      phase: 'AWAITING_USER_SETUP',
+      loop_status: 'AWAITING_USER_SETUP',
+      state_snapshot: { infinite_loop: true, paused: false },
+    }).exit,
+    true
+  );
+});
+
+test('run exits 0 before overrides on AWAITING_USER_SETUP, supports --dry-run, and cancels sleep on dashboard pause', async (t) => {
+  const { projectDir, homeDir, binDir } = makeTempWorkspace(t);
+  makeFakeExecutable(
+    binDir,
+    'claude',
+    `console.error('You hit your usage limit, try again in 5m'); process.exit(1);`
+  );
+
+  let phase = 'AWAITING_USER_SETUP';
+  let loopStatus = 'AWAITING_USER_SETUP';
+  let paused = false;
+  let infiniteLoop = false;
+  let controlCalled = false;
+  let pollCount = 0;
+
+  const baseUrl = await startMockServer(t, async (req, res) => {
+    if (req.url === '/api/runner/status' && req.method === 'POST') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true }));
+      return;
+    }
+    if (req.url === '/mcp' && req.method === 'POST') {
+      const body = JSON.parse(await readReqBody(req));
+      if (body.params?.name === 'control_project') {
+        controlCalled = true;
+      } else if (body.params?.name === 'get_project_report') {
+        pollCount += 1;
+        if (pollCount >= 3) {
+          paused = true;
+        }
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: body.id,
+          result: {
+            structuredContent: {
+              phase,
+              loop_status: loopStatus,
+              state_snapshot: {
+                loop_iteration: 1,
+                enabled_clis: ['claude'],
+                detected_clis: ['claude'],
+                infinite_loop: infiniteLoop,
+                paused,
+              },
+            },
+          },
+        })
+      );
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  writeAnchor(projectDir, baseUrl);
+
+  // 1. AWAITING_USER_SETUP exits 0 without sending control_project overrides
+  const setupOut = makeStreamCapture();
+  const setupCode = await runCli(
+    ['run', '--dir', projectDir, '--auto-approve', '--visual_review:allow'],
+    {
+      stdout: setupOut.stream,
+      stderr: makeStreamCapture().stream,
+      cwd: projectDir,
+      homeDir,
+      env: { ...process.env, PATH: binDir, PATHEXT: '.CMD;.EXE' },
+    }
+  );
+  assert.equal(setupCode, 0);
+  assert.equal(controlCalled, false);
+  assert.match(setupOut.read(), /AWAITING_USER_SETUP/);
+
+  // 2. --dry-run emits spawn plan without executing claude
+  phase = 'PHASE_2_MILESTONE_BUILD';
+  loopStatus = 'MUST_CONTINUE';
+  const dryOut = makeStreamCapture();
+  const dryCode = await runCli(['run', '--dir', projectDir, '--agent', 'claude', '--dry-run', '--json'], {
+    stdout: dryOut.stream,
+    stderr: makeStreamCapture().stream,
+    cwd: projectDir,
+    homeDir,
+    env: { ...process.env, PATH: binDir, PATHEXT: '.CMD;.EXE' },
+  });
+  assert.equal(dryCode, 0);
+  const dryJson = JSON.parse(dryOut.read());
+  assert.equal(dryJson.dry_run, true);
+  assert.equal(dryJson.selected_agent, 'claude');
+
+  // 3. Sleep cancels immediately when dashboard sets paused=true during 60s poll
+  pollCount = 0;
+  paused = false;
+  let fakeNow = Date.UTC(2026, 11, 19, 10, 0, 0);
+  const sleepOut = makeStreamCapture();
+  const sleepCode = await runCli(['run', '--dir', projectDir, '--agent', 'claude', '--no-keep-awake'], {
+    stdout: sleepOut.stream,
+    stderr: makeStreamCapture().stream,
+    cwd: projectDir,
+    homeDir,
+    env: { ...process.env, PATH: binDir, PATHEXT: '.CMD;.EXE' },
+    now: () => {
+      fakeNow += 65_000;
+      return fakeNow;
+    },
+    tickMs: 5,
+    pollIntervalMs: 60_000,
+  });
+  assert.equal(sleepCode, 0);
+  assert.match(sleepOut.read(), /paused/i);
+});
+
+test('run kills child process tree cleanly on AbortSignal / SIGINT', async (t) => {
+  const { projectDir, homeDir, binDir } = makeTempWorkspace(t);
+  makeFakeExecutable(
+    binDir,
+    'claude',
+    `setInterval(() => {}, 1000);`
+  );
+
+  const baseUrl = await startMockServer(t, async (req, res) => {
+    if (req.url === '/mcp' && req.method === 'POST') {
+      const body = JSON.parse(await readReqBody(req));
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: body.id,
+          result: {
+            structuredContent: {
+              phase: 'PHASE_2_MILESTONE_BUILD',
+              loop_status: 'MUST_CONTINUE',
+              state_snapshot: {
+                loop_iteration: 1,
+                enabled_clis: ['claude'],
+                detected_clis: ['claude'],
+                paused: false,
+              },
+            },
+          },
+        })
+      );
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  writeAnchor(projectDir, baseUrl);
+  const abortController = new AbortController();
+  const out = makeStreamCapture();
+  let killCalls = 0;
+
+  const runPromise = runCli(['run', '--dir', projectDir, '--agent', 'claude', '--no-keep-awake'], {
+    stdout: out.stream,
+    stderr: makeStreamCapture().stream,
+    cwd: projectDir,
+    homeDir,
+    env: { ...process.env, PATH: binDir, PATHEXT: '.CMD;.EXE' },
+    signal: abortController.signal,
+    spawnSyncImpl: (cmd, args, opts) => {
+      if (cmd === 'taskkill') killCalls += 1;
+      return spawnSync(cmd, args, opts);
+    },
+  });
+
+  setTimeout(() => abortController.abort(), 120);
+  const code = await runPromise;
+  assert.equal(code, 0);
+  if (process.platform === 'win32') {
+    assert.ok(killCalls >= 1, 'expected taskkill tree-kill on Windows');
+  }
+
+  // Also test killProcessTree directly for POSIX and win32 branches
+  const winKilled = [];
+  killProcessTree(
+    { pid: 99999, kill: () => {} },
+    { platform: 'win32', spawnSyncImpl: (cmd, args) => winKilled.push([cmd, args]) }
+  );
+  assert.deepEqual(winKilled, [['taskkill', ['/PID', '99999', '/T', '/F']]]);
+
+  assert.equal(detectContextOrTurnLimit({ exitCode: 1, stderr: 'prompt is too long' }).isContextOrTurnLimit, true);
+  assert.deepEqual(
+    resolveAgentOrder({
+      serverState: {
+        enabled_clis: ['gemini', 'claude', 'codex'],
+        cli_role_mapping: { coding: 'claude' },
+      },
+    }),
+    ['claude', 'gemini', 'codex']
+  );
+});
+
+test('run rejects symlink/junction traversal in .praxloop and .praxloop/logs', async (t) => {
+  const { root, projectDir, homeDir, binDir } = makeTempWorkspace(t);
+  makeFakeExecutable(binDir, 'codex', `process.exit(0);`);
+
+  const baseUrl = await startMockServer(t, async (req, res) => {
+    if (req.url === '/mcp' && req.method === 'POST') {
+      const body = JSON.parse(await readReqBody(req));
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: body.id,
+          result: {
+            structuredContent: {
+              phase: 'PHASE_2_MILESTONE_BUILD',
+              loop_status: 'MUST_CONTINUE',
+              state_snapshot: {
+                loop_iteration: 1,
+                enabled_clis: ['codex'],
+                paused: false,
+              },
+            },
+          },
+        })
+      );
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  writeAnchor(projectDir, baseUrl);
+  const outsideTarget = path.join(root, 'outside-logs');
+  fs.mkdirSync(outsideTarget, { recursive: true });
+  const praxloopDir = path.join(projectDir, '.praxloop');
+  let linkCreated = false;
+  try {
+    fs.symlinkSync(outsideTarget, praxloopDir, process.platform === 'win32' ? 'junction' : 'dir');
+    linkCreated = true;
+  } catch {
+    // Unprivileged environment fallback
+  }
+
+  if (linkCreated) {
+    const err = makeStreamCapture();
+    const code = await runCli(['run', '--dir', projectDir, '--agent', 'codex', '--no-keep-awake'], {
+      stdout: makeStreamCapture().stream,
+      stderr: err.stream,
+      cwd: projectDir,
+      homeDir,
+      env: { ...process.env, PATH: binDir, PATHEXT: '.CMD;.EXE' },
+    });
+    assert.equal(code, 1);
+    assert.match(err.read(), /symbolic link/i);
+    assert.equal(fs.readdirSync(outsideTarget).length, 0);
+  }
+});
+
+test('regression: run redacts project_token even when split across stdout/stderr chunks', async (t) => {
+  const { projectDir, homeDir, binDir } = makeTempWorkspace(t);
+  const secretToken = 'pxl_chunksplitsecret0123456789abcdef01234567';
+
+  makeFakeExecutable(
+    binDir,
+    'codex',
+    `
+    process.stdout.write('Leaked prefix: pxl_ch');
+    setTimeout(() => {
+      process.stdout.write('unksplitsecret0123456789abcdef01234567\\n');
+      process.exit(0);
+    }, 25);
+    `
+  );
+
+  let calls = 0;
+  const baseUrl = await startMockServer(t, async (req, res) => {
+    if (req.url === '/mcp' && req.method === 'POST') {
+      const body = JSON.parse(await readReqBody(req));
+      calls += 1;
+      const done = calls >= 3;
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: body.id,
+          result: {
+            structuredContent: {
+              phase: done ? 'PRODUCTION_COMPLETE' : 'PHASE_2_MILESTONE_BUILD',
+              loop_status: done ? 'PRODUCTION_COMPLETE' : 'MUST_CONTINUE',
+              state_snapshot: {
+                loop_iteration: calls,
+                enabled_clis: ['codex'],
+                paused: false,
+              },
+            },
+          },
+        })
+      );
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  writeAnchor(projectDir, baseUrl, secretToken);
+  const out = makeStreamCapture();
+  const err = makeStreamCapture();
+  const code = await runCli(['run', '--dir', projectDir, '--agent', 'codex', '--no-keep-awake'], {
+    stdout: out.stream,
+    stderr: err.stream,
+    cwd: projectDir,
+    homeDir,
+    env: { ...process.env, PATH: binDir, PATHEXT: '.CMD;.EXE' },
+  });
+  assert.equal(code, 0, err.read());
+  assert.equal(out.read().includes(secretToken), false, 'raw token leaked to stdout across chunks');
+
+  const logsDir = path.join(projectDir, '.praxloop', 'logs');
+  const logFile = fs.readdirSync(logsDir)[0];
+  const logText = fs.readFileSync(path.join(logsDir, logFile), 'utf8');
+  assert.equal(logText.includes(secretToken), false, 'raw token leaked to log file across chunks');
+});
+
+test('regression: buildSupervisorPrompt sanitizes envelope identifiers', () => {
+  const dirtyPrompt = buildSupervisorPrompt({
+    phase: 'PHASE_2"&calc&',
+    next_required_tool: 'get_next_step|whoami',
+    state_snapshot: { current_milestone: 'M1"&echo PWNED>pwn.txt&"' },
+  });
+  assert.equal(/["&|<>^%]/.test(dirtyPrompt), false, `unsafe chars remained in prompt: ${dirtyPrompt}`);
+});
+
+test('regression: Windows cmd.exe fallback blocks shell injection & supports space paths', (t) => {
+  const { root } = makeTempWorkspace(t);
+  if (process.platform !== 'win32') return;
+
+  const spaceDir = path.join(root, 'dir with spaces');
+  fs.mkdirSync(spaceDir, { recursive: true });
+  const customCmd = path.join(spaceDir, 'custom-cli.cmd');
+  fs.writeFileSync(customCmd, '@ECHO off\r\necho CMD_RAN_OK\r\n', 'utf8');
+
+  const marker = path.join(root, 'cmd-injected.txt');
+  const spec = buildAgentSpawnSpec('claude', {
+    prompt: `Read .praxloop.json (current phase=M1"&echo PWNED>${marker}&")`,
+    autoApprove: true,
+    resolvedPath: customCmd,
+    platform: 'win32',
+  });
+  const res = spawnSync(spec.command, spec.args, {
+    cwd: root,
+    env: spec.env,
+    encoding: 'utf8',
+    shell: false,
+    windowsVerbatimArguments: spec.windowsVerbatimArguments,
+  });
+  assert.equal(fs.existsSync(marker), false, 'cmd.exe fallback executed injected shell command');
+  assert.equal(res.status, 0, `cmd.exe fallback failed on space path: ${res.stderr}`);
+  assert.match(res.stdout, /CMD_RAN_OK/);
+
+  // Also test non-space .cmd path with embedded quote + & in prompt (Case A)
+  const plainCmd = path.join(root, 'plain-cli.cmd');
+  fs.writeFileSync(plainCmd, '@ECHO off\r\necho PLAIN_OK\r\n', 'utf8');
+  const marker2 = path.join(root, 'cmd-injected-2.txt');
+  const spec2 = buildAgentSpawnSpec('claude', {
+    prompt: `Read .praxloop.json (current phase=M1"&echo PWNED>${marker2}&")`,
+    autoApprove: true,
+    resolvedPath: plainCmd,
+    platform: 'win32',
+  });
+  const res2 = spawnSync(spec2.command, spec2.args, {
+    cwd: root,
+    env: spec2.env,
+    encoding: 'utf8',
+    shell: false,
+    windowsVerbatimArguments: spec2.windowsVerbatimArguments,
+  });
+  assert.equal(fs.existsSync(marker2), false, 'cmd.exe fallback executed injected command via embedded quote');
+  assert.equal(res2.status, 0, `cmd.exe fallback failed on quote prompt: ${res2.stderr}`);
+
+  // Also test realistic %*-forwarding .cmd wrapper with & in prompt (quoteCmdExeArg must not emit unquoted & into %*)
+  const fwdJs = path.join(root, 'fwd-entry.mjs');
+  fs.writeFileSync(fwdJs, 'console.log("FWD_OK:" + process.argv.slice(2).join("|"));', 'utf8');
+  const fwdCmd = path.join(root, 'fwd-cli.cmd');
+  fs.writeFileSync(fwdCmd, `@ECHO off\r\n"${process.execPath}" "${fwdJs}" %*\r\n`, 'utf8');
+  const marker3 = path.join(root, 'cmd-injected-3.txt');
+  const spec3 = buildAgentSpawnSpec('claude', {
+    prompt: `hello & echo PWNED>${marker3}`,
+    autoApprove: true,
+    resolvedPath: fwdCmd,
+    platform: 'win32',
+  });
+  const res3 = spawnSync(spec3.command, spec3.args, {
+    cwd: root,
+    env: spec3.env,
+    encoding: 'utf8',
+    shell: false,
+    windowsVerbatimArguments: spec3.windowsVerbatimArguments,
+  });
+  assert.equal(fs.existsSync(marker3), false, 'cmd.exe fallback executed injected command via %* expansion');
+  assert.equal(res3.status, 0, `cmd.exe %* wrapper failed: ${res3.stderr}`);
+  assert.match(res3.stdout, /FWD_OK:/);
 });

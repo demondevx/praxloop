@@ -1,6 +1,6 @@
 # Commands Reference
 
-All terminal commands, child CLI prefixes, MCP slash commands, setup replies, and plain-English prompts for Praxloop (`v1.4.0`, CLI `0.2.0`).
+All terminal commands, child CLI prefixes, MCP slash commands, setup replies, and plain-English prompts for Praxloop (`v1.5.0`, CLI `0.3.0`).
 
 For client setup files and config snippets (Cursor, Antigravity, Claude Desktop, ChatGPT), see the [Quickstart in README.md](README.md#quickstart) or [praxloop.pro/docs](https://praxloop.pro/docs). For full tool schemas, see [docs/tools.md](docs/tools.md).
 
@@ -8,11 +8,19 @@ For client setup files and config snippets (Cursor, Antigravity, Claude Desktop,
 
 ## 1. Terminal Commands
 
-### Praxloop CLI (`npx praxloop`, `0.2.0`)
+### Praxloop CLI (`npx praxloop`, `0.3.0`)
 
-Requires Node.js 22 or newer (zero dependencies). See [cli/README.md](cli/README.md) for all flags (`--client`, `--dir`, `--global`, `--hook`, `--global-hook`, `--clean-config`, `--archive-active`, `--yes`, `--no-exec`, `--no-open`, `--once`, `--poll`, `--interval`, `--json`).
+Requires Node.js 22 or newer (zero dependencies). See [cli/README.md](cli/README.md) for all flags (`--agent`, `--agents`, `--auto-approve`, `--visual-review`, `--infinite-loop`, `--checkpoints`, `--retry-minutes`, `--keep-awake`, `--no-keep-awake`, `--no-wait-on-limit`, `--max-failures`, `--dry-run`, `--live`, `--client`, `--dir`, `--global`, `--hook`, `--global-hook`, `--clean-config`, `--archive-active`, `--yes`, `--no-exec`, `--no-open`, `--once`, `--poll`, `--interval`, `--json`).
 
 ```bash
+# Run quota-resilient local supervisor with automatic multi-CLI failover and auto-resume after quota resets
+npx praxloop run
+npx praxloop run --auto-approve
+npx praxloop run --agents claude,codex,gemini --auto-approve
+npx praxloop run --agent claude --infinite-loop=allow --visual-review=allow --checkpoints=none --auto-approve
+npx praxloop run --retry-minutes 20 --max-failures 3 --no-wait-on-limit
+npx praxloop run --dry-run --json
+
 # Detect installed clients, back up existing configs (.bak), clean stray configs, create .praxloop/references/, and add Praxloop
 npx praxloop init
 
@@ -50,6 +58,10 @@ npx praxloop open
 
 # Print view_id, domain_pack, endpoint, and live_dashboard_url (masks project_token)
 npx praxloop status
+
+# Fetch live server settings (phase, cycle, infinite_loop, visual_review, rule packs, CLIs, cooldown) without printing project_token
+npx praxloop status --live
+npx praxloop status --live --json
 
 # Check local CLI availability on PATH and verify https://praxloop.pro/healthz
 npx praxloop check
@@ -192,6 +204,8 @@ During the initial setup interview, only `pause` and `continue` are allowed. Cor
 | `reset_task_lease` | `task_code` | `"Reset the Praxloop task lease for task T2 because that worker stalled."` |
 | `reset_setup` | Requires `user_explicitly_requested: true` and `user_message_quote` (2 to 500 chars); optional `rerun_prep: true`; keeps the same `project_token`, `view_id`, and history, then returns to the saved phase | `"Re-run the Praxloop setup interview from scratch on this project using control_project reset_setup with rerun_prep true, keep the same token and view_id, ask each question one by one, and continue."` |
 | `new_cycle` | `goal_update`, `reason`, `rescan` (`true`/`false`), `rollback_to_sha`, `rollback_to_tag` | `"Start a new Praxloop cycle on this finished project for RC2 to polish the HUD and lighting, keeping the same project tracker."` / `"Start a new Praxloop cycle and roll back safely to tag praxloop/M2-passed."` |
+| `report_cooldown` | `cooldown_agent` (`claude`, `codex`, `cursor-agent`, `agy`, `gemini`, `all`), `cooldown_reset_at` (ISO-8601 UTC or `null`), `cooldown_reason`, `failover_agent` | `"Report a runner quota cooldown for claude failing over to codex until the parsed reset timestamp."` |
+| `clear_cooldown` | *(none)* | `"Clear the active runner cooldown banner on this Praxloop project."` |
 
 ---
 
@@ -202,7 +216,7 @@ Praxloop drives most of these automatically once a project starts. Use any promp
 ### Start, Setup & Control
 1. **`start_project`** - `"Use Praxloop to start building a playable 2D arcade game in this folder (domain_pack: game_2d)."` *(To start a brand-new project in an already-tracked folder: `"Archive .praxloop.json into .praxloop/confighistory/ and start a brand-new Praxloop project here."`)*
 2. **`submit_setup`** - Reply `Allow`, `Deny`, `Always allow`, or `Always deny` (or plain text on steps 5b and 7b).
-3. **`control_project`** *(supports optional `verbose_directive: true` to force full directive blocks)* - Use any of the 10 prompts in Section 6 above.
+3. **`control_project`** *(supports optional `verbose_directive: true` to force full directive blocks)* - Use any of the 12 actions in Section 6 above (`continue`, `pause`, `skip`, `use`, `update_rules`, `update_routing`, `set_checkpoints`, `reset_task_lease`, `reset_setup`, `new_cycle`, `report_cooldown`, `clear_cooldown`).
 4. **`get_next_step`** *(supports optional `verbose_directive: true`)* - `"Call Praxloop get_next_step and continue until the project is complete."`
 5. **`get_project_report`** - `"Call Praxloop get_project_report and summarize milestones, open bugs, and current phase."`
 
