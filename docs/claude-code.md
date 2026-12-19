@@ -4,9 +4,19 @@ Connect Claude Code directly to `https://praxloop.pro/mcp` with no API key requi
 
 ---
 
-## Option 1: Terminal Command (Recommended)
+## Option 1: CLI Setup & `Stop` Hook (Recommended)
 
-Run one of these commands in your terminal:
+Install Praxloop and the Claude Code `Stop` hook with the zero-dependency CLI (requires Node.js 22 or newer):
+
+```bash
+# Configure MCP, clean stray .praxloop*.json files, create .praxloop/references/, and install local Stop hook
+npx praxloop init --client claude-code --hook
+
+# Or install the Stop hook globally under ~/.claude/hooks/praxloop-stop.mjs
+npx praxloop init --client claude-code --global-hook
+```
+
+Or run the Claude Code CLI directly:
 
 ```bash
 # Available across all your projects
@@ -56,17 +66,29 @@ Use the built-in prompts or ask Claude Code directly:
 
 ---
 
-## Tips
+## Claude Code `Stop` Hook (`praxloop init --hook`)
 
-- Praxloop asks Claude Code to save `.praxloop.json` in your project root so you can resume anytime. Add `.praxloop.json` to `.gitignore` to keep your `project_token` private.
-- Open the `live_dashboard_url` (`https://praxloop.pro/p/:viewId`) in your browser to follow milestones, requirements, bugs, and test runs live.
+`npx praxloop init --hook` writes a zero-dependency runner to `.claude/hooks/praxloop-stop.mjs` (or `~/.claude/hooks/praxloop-stop.mjs` with `--global-hook`) and merges a `Stop` entry idempotently into `.claude/settings.json` (creating `.bak` backups first and preserving all existing hooks).
+
+When Claude Code tries to end a turn:
+- **Always allows stopping** when `.praxloop/stop` exists in the workspace, on `Ctrl+C` (`SIGINT`), when `.praxloop.json` is absent, or when the project is `paused`, `AWAITING_USER_SETUP`, or `AWAITING_CREDENTIALS`.
+- **When `infinite_loop` is active:** Blocks stopping (`{ "decision": "block", "reason": "..." }`) across every active cycle and milestone so Infinite Loop keeps iterating until you explicitly pause, stop Infinite Loop on `/p/:viewId`, or create `.praxloop/stop`.
+- **When `infinite_loop` is off:** Blocks stopping while `loop_status === "MUST_CONTINUE"` (and `paused !== true`), and allows stopping normally on `AWAITING_BLUEPRINT_APPROVAL`, `AWAITING_USER_ACCEPTANCE`, or `PRODUCTION_COMPLETE`.
+- **Fail-open & token-safe:** Network errors and 5-second timeouts fail open (exit `0`) without blocking your terminal, and `project_token` is never printed to stdout or stderr.
 
 ---
 
-## Setup, Local Skills, and Multi-CLI (v1.1.0)
+## Tips
 
-- **Server surface:** `claude mcp list` connects to **20 tools**, **4 prompts** (`praxloop_build`, `praxloop_resume`, `praxloop_audit`, `praxloop_worker`), and **5 read-only resource templates**.
-- **1-by-1 setup & local prefs:** On a new project, Praxloop asks optional setup questions one at a time (`Deny`, `Allow`, `Always allow`, `Always deny`). Choices marked `Always allow` or `Always deny` save locally in `~/.praxloop-prefs.json` with zero remote preference storage.
-- **Local rules and skills:** Place optional rules in `.praxloop-rules.md` or `.praxloop-rules.json` (max 30 rules, 200 chars each). During `PHASE_0B_PREP`, Claude Code looks for local skills in `.claude/skills` and `~/.claude/skills`.
-- **Natural-language resume:** Pass optional `instructions`, `use`, `skip`, `rules`, or `routing` arguments to `praxloop_resume` to adjust an active build via `control_project`.
+- Praxloop keeps a single flat `.praxloop.json` in your project root (stray `.praxloop*.json` variants are cleaned and superseded configs move into `.praxloop/confighistory/`). Add `.praxloop.json`, `.praxloop-old*.json`, and `.praxloop/` to `.gitignore` to keep your `project_token` private.
+- Open the `live_dashboard_url` (`https://praxloop.pro/p/:viewId`) in your browser to follow milestones, requirements, bugs, and test runs live, or stream live updates from your terminal with `npx praxloop tail`.
+
+---
+
+## Setup, Local Skills, and Multi-CLI (v1.4.0)
+
+- **Server surface:** `claude mcp list` connects to **22 tools**, **4 prompts** (`praxloop_build`, `praxloop_resume`, `praxloop_audit`, `praxloop_worker`), and **5 read-only resource templates**.
+- **1-by-1 setup & local prefs:** On a new project, Praxloop asks optional setup questions one at a time (`Deny`, `Allow`, `Always allow`, `Always deny`). Choices marked `Always allow` or `Always deny` save locally in `~/.praxloop-prefs.json` with zero remote preference storage (manage locally with `npx praxloop prefs`).
+- **Local rules and skills:** Place optional rules in `.praxloop-rules.md` or `.praxloop-rules.json` (max 30 rules, 200 chars each). During `PHASE_0B_PREP`, Claude Code looks for local skills in `.claude/skills` and `~/.claude/skills` (when `infinite_loop` is active, selected skills auto-install without pausing for confirmation).
+- **Natural-language resume:** Pass optional `instructions`, `use`, `skip`, `rules`, or `routing` arguments to `praxloop_resume` to adjust an active build via `control_project` (including `reasoning`, `skills`, `research`, `prep`, or `reset_setup` with `rerun_prep: true`).
 - **Multi-CLI workers & plan review:** When multi-CLI is enabled with 2 or more allowlisted CLIs (`claude`, `codex`, `cursor-agent`, `agy`, `gemini`), Claude Code can delegate tasks with `praxloop_worker` and run optional read-only cross-CLI plan review (up to 3 rounds). Worker templates invoke `claude -p` (with `--dangerously-skip-permissions` placed before `-p` only when `cli_auto_approve` is explicitly opted in, and never during read-only plan review).

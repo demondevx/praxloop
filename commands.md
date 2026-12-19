@@ -1,6 +1,6 @@
 # Commands Reference
 
-All terminal commands, child CLI prefixes, MCP slash commands, setup replies, and plain-English prompts for Praxloop (`v1.3.1`).
+All terminal commands, child CLI prefixes, MCP slash commands, setup replies, and plain-English prompts for Praxloop (`v1.4.0`, CLI `0.2.0`).
 
 For client setup files and config snippets (Cursor, Antigravity, Claude Desktop, ChatGPT), see the [Quickstart in README.md](README.md#quickstart) or [praxloop.pro/docs](https://praxloop.pro/docs). For full tool schemas, see [docs/tools.md](docs/tools.md).
 
@@ -8,16 +8,42 @@ For client setup files and config snippets (Cursor, Antigravity, Claude Desktop,
 
 ## 1. Terminal Commands
 
-### Praxloop CLI (`npx praxloop`)
+### Praxloop CLI (`npx praxloop`, `0.2.0`)
 
-Requires Node.js 22 or newer (zero dependencies). See [cli/README.md](cli/README.md) for all flags (`--client`, `--dir`, `--global`, `--yes`, `--no-exec`, `--no-open`).
+Requires Node.js 22 or newer (zero dependencies). See [cli/README.md](cli/README.md) for all flags (`--client`, `--dir`, `--global`, `--hook`, `--global-hook`, `--clean-config`, `--archive-active`, `--yes`, `--no-exec`, `--no-open`, `--once`, `--poll`, `--interval`, `--json`).
 
 ```bash
-# Detect installed clients, back up existing configs (.bak), and add Praxloop
+# Detect installed clients, back up existing configs (.bak), clean stray configs, create .praxloop/references/, and add Praxloop
 npx praxloop init
 
-# Target specific clients without prompts
-npx praxloop init --client claude-code,cursor --yes
+# Target specific clients without prompts and install local Claude Code Stop hook
+npx praxloop init --client claude-code,cursor --hook --yes
+
+# Install global Claude Code Stop hook (~/.claude/hooks/praxloop-stop.mjs)
+npx praxloop init --client claude-code --global-hook --yes
+
+# Clean stray .praxloop*.json variants and archive .praxloop-old*.json into .praxloop/confighistory/
+npx praxloop clean
+npx praxloop clean --archive-active
+
+# Validate Node.js, .praxloop.json, confighistory, .gitignore, references, ~/.praxloop-prefs.json, Stop hook, and live /mcp
+npx praxloop doctor
+npx praxloop doctor --json
+
+# Manage local ~/.praxloop-prefs.json defaults (never sent remotely)
+npx praxloop prefs view
+npx praxloop prefs path
+npx praxloop prefs validate
+npx praxloop prefs set infinite_loop false
+npx praxloop prefs clear --yes
+
+# Stream live project status and activity events (falls back to MCP polling on private projects)
+npx praxloop tail
+npx praxloop tail --once --json
+npx praxloop tail --poll --interval 3000
+
+# Compute { path, label, size_bytes, sha256 } JSON for visual review and reference files
+npx praxloop hash .praxloop/visual-review/round-1/frame-1.png .praxloop/references/ref-1.png
 
 # Open live_dashboard_url from .praxloop.json in your browser
 npx praxloop open
@@ -99,7 +125,7 @@ gemini -p "Read .praxloop.json and execute praxloop_worker for task T1 (role=res
 
 **Local image hash and read-only `git status --short` check (for visual review and child review tasks):**
 ```bash
-git status --short && node -e "const fs=require('fs'),c=require('crypto');for(const f of process.argv.slice(1)){const b=fs.readFileSync(f);console.log(JSON.stringify({path:f,size_bytes:b.length,sha256:c.createHash('sha256').update(b).digest('hex')}));}" .praxloop/visual-review/round-1/frame-1.png
+git status --short && npx praxloop hash .praxloop/visual-review/round-1/frame-1.png
 ```
 
 ---
@@ -117,7 +143,7 @@ git status --short && node -e "const fs=require('fs'),c=require('crypto');for(co
 2. **`praxloop_resume`** - Resume an existing project or apply a mid-loop change on the same tracker link.
    - `project_token` *(optional)*: Project token (reads `.praxloop.json` if omitted).
    - `instructions` *(optional)*: Plain-English instruction mapped to `control_project`.
-   - `use` *(optional)*: `claude`, `codex`, `cursor-agent`, `agy`, `gemini`.
+   - `use` *(optional)*: `claude`, `codex`, `cursor-agent`, `agy`, `gemini`, `plan_review`, `visual_review`, `infinite_loop`, `reasoning`, `skills`, `research`, `prep`.
    - `skip` *(optional)*: `skills`, `research`, `prep`, `plan_review`, `visual_review`, `infinite_loop`, `uat`, `multi_cli`, `reasoning`.
    - `rules` *(optional)*: New or updated custom rules.
    - `routing` *(optional)*: Model routing updates by role.
@@ -159,12 +185,12 @@ During the initial setup interview, only `pause` and `continue` are allowed. Cor
 | `pause` | `reason` (optional); when `infinite_loop` is active over MCP, requires `user_explicitly_requested: true` and `user_message_quote` | `"Pause Infinite Loop right now so I can inspect cycle 3."` *(Signed-in owner dashboard `Pause` button works directly.)* |
 | `continue` | *(none)* | `"Continue this Praxloop project from where it stopped."` |
 | `skip` | `skills`, `research`, `prep`, `plan_review`, `visual_review`, `infinite_loop`, `uat`, `multi_cli`, `reasoning`; skipping `infinite_loop` over MCP while active requires `user_explicitly_requested: true` and `user_message_quote` | `"In Praxloop, skip visual_review and uat for this project."` / `"Stop Infinite Loop now so I can wrap up."` *(Signed-in owner dashboard `Stop Infinite Loop` button works directly.)* |
-| `use` | `visual_review`, `infinite_loop`, `plan_review` *(non-GUI/non-chat only)*; `detected_clis`, `enabled_clis`, `cli_role_mapping`, `cli_auto_approve` | `"In Praxloop, use claude and codex, enable plan_review, and map codex to qa_audit."` |
+| `use` | `visual_review`, `infinite_loop`, `plan_review`, `reasoning`, `skills`, `research`, `prep` *(non-GUI/non-chat only)*; `detected_clis`, `enabled_clis`, `cli_role_mapping`, `cli_auto_approve` | `"In Praxloop, use claude and codex, enable plan_review and reasoning, and map codex to qa_audit."` |
 | `update_rules` | `rules` (up to 30; kinds: `forbidden_terms`, `required_files`, `no_em_dashes`, `subjective`), `rule_packs` (`game-open-world`, `game-tactical-coop`, `game-polish`, `clean-ui`, `app-ui-2026`, `security-hardened`, `bot-safety`), `replace_rules` (`true`/`false`) | `"Update Praxloop rules with the clean-ui and security-hardened starter packs, plus never use em dashes."` |
 | `update_routing` | `model_routing` (role to model name) | `"Update Praxloop model routing for the architecture and coding roles."` |
 | `set_checkpoints` | `none`, `uat`, `blueprint_and_uat` | `"Set Praxloop checkpoints to uat so it pauses before marking done."` |
 | `reset_task_lease` | `task_code` | `"Reset the Praxloop task lease for task T2 because that worker stalled."` |
-| `reset_setup` | Requires `user_explicitly_requested: true` and `user_message_quote` (2 to 500 chars); keeps the same `project_token`, `view_id`, and history, then returns to the saved phase | `"Re-run the Praxloop setup interview from scratch on this project using control_project reset_setup, keep the same token and view_id, ask each question one by one, and continue."` |
+| `reset_setup` | Requires `user_explicitly_requested: true` and `user_message_quote` (2 to 500 chars); optional `rerun_prep: true`; keeps the same `project_token`, `view_id`, and history, then returns to the saved phase | `"Re-run the Praxloop setup interview from scratch on this project using control_project reset_setup with rerun_prep true, keep the same token and view_id, ask each question one by one, and continue."` |
 | `new_cycle` | `goal_update`, `reason`, `rescan` (`true`/`false`), `rollback_to_sha`, `rollback_to_tag` | `"Start a new Praxloop cycle on this finished project for RC2 to polish the HUD and lighting, keeping the same project tracker."` / `"Start a new Praxloop cycle and roll back safely to tag praxloop/M2-passed."` |
 
 ---
@@ -174,10 +200,10 @@ During the initial setup interview, only `pause` and `continue` are allowed. Cor
 Praxloop drives most of these automatically once a project starts. Use any prompt below to trigger a step directly.
 
 ### Start, Setup & Control
-1. **`start_project`** - `"Use Praxloop to start building a playable 2D arcade game in this folder (domain_pack: game_2d)."` *(To start a brand-new project in an already-tracked folder: `"Forget the old run, rename .praxloop.json to .praxloop-old.json, and start a brand-new Praxloop project here."`)*
+1. **`start_project`** - `"Use Praxloop to start building a playable 2D arcade game in this folder (domain_pack: game_2d)."` *(To start a brand-new project in an already-tracked folder: `"Archive .praxloop.json into .praxloop/confighistory/ and start a brand-new Praxloop project here."`)*
 2. **`submit_setup`** - Reply `Allow`, `Deny`, `Always allow`, or `Always deny` (or plain text on steps 5b and 7b).
-3. **`control_project`** - Use any of the 10 prompts in Section 6 above.
-4. **`get_next_step`** - `"Call Praxloop get_next_step and continue until the project is complete."`
+3. **`control_project`** *(supports optional `verbose_directive: true` to force full directive blocks)* - Use any of the 10 prompts in Section 6 above.
+4. **`get_next_step`** *(supports optional `verbose_directive: true`)* - `"Call Praxloop get_next_step and continue until the project is complete."`
 5. **`get_project_report`** - `"Call Praxloop get_project_report and summarize milestones, open bugs, and current phase."`
 
 ### Discovery, Prep & Blueprint
@@ -188,8 +214,8 @@ Praxloop drives most of these automatically once a project starts. Use any promp
 
 ### Build, Live Check & Visual Review
 10. **`submit_milestone_build`** *(optional `git_commit_sha`, `git_tag`, `strategy_reset`)* - `"Build the active milestone, record the git checkpoint SHA and tag if in a git repo, and call Praxloop submit_milestone_build."`
-11. **`submit_live_verification`** *(optional `git_commit_sha`, `git_tag`, `strategy_reset`)* - `"Run the project for real, check every requirement on the active milestone, and call Praxloop submit_live_verification."`
-12. **`submit_visual_review`** *(optional `reference_files` under `.praxloop/references/`, `previous_round_comparison` on Round 2+, `pixel_diff_percent` / `changed_pixels_count`, and `{ path, size_bytes, sha256 }` in `inspected_files`)* - `"Run the Praxloop visual review: capture burst frames, compute size_bytes and sha256 for inspected_files, compare against .praxloop/references/ and the previous round, score graphics against 2026 new-gen craft standards using original assets only (never low-poly or blocky baselines), and call submit_visual_review."`
+11. **`submit_live_verification`** *(optional `git_commit_sha`, `git_tag`, `strategy_reset`, plus `target_fps`, `p95_frame_ms`, `max_frame_ms` on games)* - `"Run the project for real, check every requirement on the active milestone, record target_fps/p95_frame_ms/max_frame_ms for games, and call Praxloop submit_live_verification."`
+12. **`submit_visual_review`** *(optional `reference_files` under `.praxloop/references/`, `previous_round_comparison` on Round 2+, `pixel_diff_percent` / `changed_pixels_count`, `target_fps` / `p95_frame_ms` / `max_frame_ms` on games, and `{ path, size_bytes, sha256 }` in `inspected_files`)* - `"Run the Praxloop visual review: capture burst frames, run npx praxloop hash on inspected_files and .praxloop/references/, compare against references and the previous round, and call submit_visual_review."`
 
 ### Bugs & Reopening
 13. **`report_bug`** *(`severity`: `P0`, `P1`, `P2`, `P3`; also reopens finished projects on the same link)* - `"Report a P1 bug in Praxloop: the start button clips off-screen on mobile."`

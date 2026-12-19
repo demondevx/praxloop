@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -6,44 +7,97 @@ import readline from 'node:readline/promises';
 import {
   appendGitignoreEntries,
   applyClientConfigTarget,
+  callMcpJsonRpc,
   CLAUDE_CODE_ADD_CMD,
+  cleanPraxloopConfigs,
   detectCliBinaries,
   detectInstalledClientTargets,
+  ensureReferencesDir,
+  extractLoopEnvelopeFromMcpResult,
   getClientConfigTarget,
+  inspectPraxloopConfigHygiene,
   maskProjectToken,
   PRAXLOOP_HEALTH_URL,
+  PRAXLOOP_MCP_URL,
   readPraxloopAnchor,
+  redactSecrets,
   SUPPORTED_CLI_BINARIES,
   SUPPORTED_CLIENT_TARGETS,
+  validateEndpointUrl,
+  validatePraxloopAnchor,
 } from './config.mjs';
+import {
+  detectClaudeStopHook,
+  installClaudeStopHook,
+  runStopHook,
+} from './hook.mjs';
+import {
+  clearSavedPreferences,
+  getPrefsPath,
+  readSavedPreferences,
+  setSavedPreference,
+} from './prefs.mjs';
+
+export const MAX_LOCAL_EVIDENCE_BYTES = 25_000_000;
+export const MAX_HASH_FILES = 64;
+export const MAX_HASH_TOTAL_BYTES = 250_000_000;
+export const EXPECTED_MCP_SERVER_VERSION = '1.4.0';
+export const EXPECTED_MCP_TOOL_COUNT = 22;
 
 export function getPackageVersion() {
   const pkgPath = new URL('../package.json', import.meta.url);
   const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
-  return pkg.version || '0.1.0';
+  return pkg.version || '0.2.0';
 }
 
 export function renderHelpText() {
   return [
-    'praxloop - CLI helper for Praxloop MCP setup and project tracking',
+    'praxloop - CLI helper for Praxloop MCP setup, hooks, prefs, diagnostics, and live status',
     '',
     'Usage:',
-    '  praxloop init [options]     Configure Praxloop MCP in supported coding clients',
-    '  praxloop open [--dir path]  Open live_dashboard_url from .praxloop.json',
-    '  praxloop status [--dir p]   Show project tracking status (masks project_token)',
-    '  praxloop check              Check local CLIs and https://praxloop.pro/healthz',
-    '  praxloop help               Show this help message',
-    '  praxloop --version          Show CLI version',
+    '  praxloop init [options]          Configure Praxloop MCP in supported coding clients',
+    '  praxloop clean [options]         Clean stray .praxloop*.json variants and archive old configs',
+    '  praxloop doctor [options]        Check local workspace, hook, prefs, and live /mcp server',
+    '  praxloop prefs [subcommand]      Manage local ~/.praxloop-prefs.json defaults',
+    '  praxloop tail [options]          Stream live /api/sse/:viewId events (with poll fallback)',
+    '  praxloop hash <files...>         Compute { path, label, size_bytes, sha256 } JSON',
+    '  praxloop open [--dir path]       Open live_dashboard_url from .praxloop.json',
+    '  praxloop status [--dir path]     Show project tracking status (masks project_token)',
+    '  praxloop check                   Check local CLIs and https://praxloop.pro/healthz',
+    '  praxloop hook-stop               Run Claude Code Stop hook decision check (reads stdin)',
+    '  praxloop help                    Show this help message',
+    '  praxloop --version               Show CLI version',
     '',
     'Init options:',
-    '  --client <list>             Comma-separated targets: claude-code,claude-desktop,cursor,antigravity,codex,gemini',
-    '  --dir <path>                Target project directory (default: current directory)',
-    '  --global                    Configure Cursor globally (~/.cursor/mcp.json)',
-    '  --yes, -y                   Skip interactive prompt and configure detected targets (or cursor if none)',
-    '  --no-exec                   Print claude mcp add command without executing it',
+    '  --client <list>                  Comma-separated targets: claude-code,claude-desktop,cursor,antigravity,codex,gemini',
+    '  --dir <path>                     Target project directory (default: current directory)',
+    '  --global                         Configure Cursor globally (~/.cursor/mcp.json)',
+    '  --hook                           Install local Claude Code Stop hook (.claude/hooks/praxloop-stop.mjs)',
+    '  --global-hook                    Install global Claude Code Stop hook (~/.claude/hooks/praxloop-stop.mjs)',
+    '  --clean-config                   Run config cleanup and archive .praxloop-old*.json (on by default in init)',
+    '  --archive-active                 Archive current .praxloop.json into .praxloop/confighistory/',
+    '  --yes, -y                        Skip interactive prompts',
+    '  --no-exec                        Print claude mcp add command without executing it',
+    '  --json                           Emit machine-readable JSON output',
+    '',
+    'Prefs subcommands:',
+    '  praxloop prefs [view|show]       Show ~/.praxloop-prefs.json',
+    '  praxloop prefs path              Print preferences file path',
+    '  praxloop prefs validate          Validate ~/.praxloop-prefs.json schema',
+    '  praxloop prefs set <k> <v>       Set a preference key locally (creates .bak backup)',
+    '  praxloop prefs clear|reset [-y]  Remove ~/.praxloop-prefs.json (creates .bak backup)',
+    '',
+    'Tail options:',
+    '  --once                           Print initial snapshot/status and exit',
+    '  --poll                           Skip SSE and poll get_project_report/get_next_step',
+    '  --interval <ms>                  Poll interval in ms (default: 3000, min: 1000)',
+    '  --json                           Emit newline-delimited JSON events',
+    '',
+    'Hash options:',
+    '  --allow-external                 Allow hashing files outside the workspace directory',
     '',
     'Open options:',
-    '  --no-open                   Print live_dashboard_url without launching browser',
+    '  --no-open                        Print live_dashboard_url without launching browser',
     '',
   ].join('\n');
 }
@@ -54,9 +108,18 @@ export function parseCliArgs(argv) {
     clients: [],
     dir: null,
     global: false,
+    hook: false,
+    globalHook: false,
+    cleanConfig: false,
+    archiveActive: false,
     yes: false,
     noExec: false,
     noOpen: false,
+    json: false,
+    once: false,
+    poll: false,
+    allowExternal: false,
+    intervalMs: null,
     help: false,
     version: false,
   };
@@ -69,12 +132,43 @@ export function parseCliArgs(argv) {
       flags.version = true;
     } else if (arg === '--global') {
       flags.global = true;
+    } else if (arg === '--hook') {
+      flags.hook = true;
+    } else if (arg === '--global-hook') {
+      flags.globalHook = true;
+    } else if (arg === '--clean-config') {
+      flags.cleanConfig = true;
+    } else if (arg === '--archive-active') {
+      flags.archiveActive = true;
     } else if (arg === '--yes' || arg === '-y') {
       flags.yes = true;
     } else if (arg === '--no-exec') {
       flags.noExec = true;
     } else if (arg === '--no-open') {
       flags.noOpen = true;
+    } else if (arg === '--json') {
+      flags.json = true;
+    } else if (arg === '--once') {
+      flags.once = true;
+    } else if (arg === '--poll') {
+      flags.poll = true;
+    } else if (arg === '--allow-external') {
+      flags.allowExternal = true;
+    } else if (arg === '--interval') {
+      const val = argv[++i];
+      if (!val) throw new Error('Missing value for --interval');
+      const parsed = Number.parseInt(val, 10);
+      if (!Number.isFinite(parsed) || parsed <= 0) {
+        throw new Error(`Invalid --interval value "${val}".`);
+      }
+      flags.intervalMs = Math.max(1000, parsed);
+    } else if (arg.startsWith('--interval=')) {
+      const val = arg.slice('--interval='.length);
+      const parsed = Number.parseInt(val, 10);
+      if (!Number.isFinite(parsed) || parsed <= 0) {
+        throw new Error(`Invalid --interval value "${val}".`);
+      }
+      flags.intervalMs = Math.max(1000, parsed);
     } else if (arg === '--dir') {
       const val = argv[++i];
       if (!val) throw new Error('Missing value for --dir');
@@ -179,6 +273,782 @@ async function promptClientSelection({ detected, stdin, stdout }) {
   }
 }
 
+async function promptYesNo({ message, stdin, stdout }) {
+  if (stdin.readableEnded) return false;
+  const rl = readline.createInterface({ input: stdin, output: stdout });
+  try {
+    const answer = (await rl.question(message)).trim().toLowerCase();
+    return answer === 'y' || answer === 'yes';
+  } catch {
+    return false;
+  } finally {
+    rl.close();
+  }
+}
+
+function resolveRemoteUrls({ anchor, env }) {
+  const envMcp = typeof env.PRAXLOOP_MCP_URL === 'string' && env.PRAXLOOP_MCP_URL.trim()
+    ? env.PRAXLOOP_MCP_URL.trim()
+    : null;
+  const anchorEndpoint = typeof anchor?.endpoint === 'string' && anchor.endpoint.trim()
+    ? anchor.endpoint.trim()
+    : null;
+  const mcpUrl = envMcp || anchorEndpoint || PRAXLOOP_MCP_URL;
+  let healthUrl = PRAXLOOP_HEALTH_URL;
+  if (typeof env.PRAXLOOP_HEALTH_URL === 'string' && env.PRAXLOOP_HEALTH_URL.trim()) {
+    healthUrl = env.PRAXLOOP_HEALTH_URL.trim();
+  } else if (mcpUrl !== PRAXLOOP_MCP_URL) {
+    try {
+      healthUrl = new URL('/healthz', mcpUrl).toString();
+    } catch {
+      healthUrl = PRAXLOOP_HEALTH_URL;
+    }
+  }
+  return { mcpUrl, healthUrl };
+}
+
+async function runDoctorCommand({ projectDir, homeDir, platform, env, fetchImpl, json, stdout }) {
+  const checks = [];
+  const addCheck = (name, status, detail, extra = undefined) => {
+    checks.push({ name, status, detail, ...(extra ? { extra } : {}) });
+  };
+
+  // 1. Node.js version
+  const nodeMajor = Number.parseInt(process.versions.node.split('.')[0] || '0', 10);
+  if (Number.isFinite(nodeMajor) && nodeMajor >= 22) {
+    addCheck('node_version', 'ok', `Node.js ${process.versions.node} (>= 22.0.0)`);
+  } else {
+    addCheck('node_version', 'error', `Node.js ${process.versions.node} is below >= 22.0.0`);
+  }
+
+  // 2. .praxloop.json anchor check
+  const anchorRead = readPraxloopAnchor(projectDir);
+  let validAnchor = null;
+  let secretToken = null;
+  if (!anchorRead.ok) {
+    if (fs.existsSync(path.join(projectDir, '.praxloop.json'))) {
+      addCheck('anchor_file', 'error', anchorRead.error);
+    } else {
+      addCheck('anchor_file', 'warn', 'No .praxloop.json in workspace yet (run praxloop_build to create one).');
+    }
+  } else {
+    const valCheck = validatePraxloopAnchor(anchorRead.anchor);
+    if (typeof anchorRead.anchor.project_token === 'string') {
+      secretToken = anchorRead.anchor.project_token;
+    }
+    if (valCheck.valid) {
+      validAnchor = anchorRead.anchor;
+      addCheck(
+        'anchor_file',
+        'ok',
+        `Valid .praxloop.json (view_id=${anchorRead.anchor.view_id}, domain_pack=${anchorRead.anchor.domain_pack}, token=${maskProjectToken(anchorRead.anchor.project_token)})`,
+        {
+          view_id: anchorRead.anchor.view_id,
+          domain_pack: anchorRead.anchor.domain_pack,
+          endpoint: anchorRead.anchor.endpoint,
+          live_dashboard_url: anchorRead.anchor.live_dashboard_url,
+          project_token: maskProjectToken(anchorRead.anchor.project_token),
+        }
+      );
+    } else {
+      const reasons = [
+        ...(valCheck.missing.length > 0 ? [`missing: ${valCheck.missing.join(', ')}`] : []),
+        ...valCheck.errors,
+      ];
+      addCheck('anchor_file', 'error', `Invalid .praxloop.json (${reasons.join('; ')})`);
+    }
+  }
+
+  // 3. Root config hygiene & .praxloop/confighistory/
+  const hygiene = inspectPraxloopConfigHygiene(projectDir);
+  if (hygiene.rootVariants.length > 0 || hygiene.rootOldFiles.length > 0) {
+    const stray = [...hygiene.rootVariants, ...hygiene.rootOldFiles];
+    addCheck(
+      'config_hygiene',
+      'error',
+      `Stray root config files found (${stray.join(', ')}). Run "praxloop clean" or "praxloop init".`,
+      { stray_files: stray }
+    );
+  } else {
+    const historyNote = hygiene.historyDirExists
+      ? `.praxloop/confighistory/ has ${hygiene.historyFiles.length} archived file(s)`
+      : 'no stray root variants';
+    addCheck('config_hygiene', 'ok', `Single-file config hygiene clean (${historyNote})`, {
+      confighistory_count: hygiene.historyFiles.length,
+    });
+  }
+
+  // 4. .gitignore
+  if (!hygiene.gitignoreExists) {
+    addCheck('gitignore', 'warn', 'No .gitignore found. Run "praxloop init" to create one.');
+  } else if (hygiene.missingGitignoreEntries.length > 0) {
+    addCheck(
+      'gitignore',
+      'warn',
+      `.gitignore missing entries: ${hygiene.missingGitignoreEntries.join(', ')}`
+    );
+  } else {
+    addCheck('gitignore', 'ok', '.gitignore includes .praxloop.json, .praxloop-old*.json, and .praxloop/');
+  }
+
+  // 5. .praxloop/references/ and README.txt
+  if (hygiene.referencesExists && hygiene.referencesReadmeExists) {
+    addCheck(
+      'references_dir',
+      'ok',
+      `.praxloop/references/ ready (${hygiene.referenceImageCount} image(s), README.txt present)`
+    );
+  } else {
+    addCheck(
+      'references_dir',
+      'warn',
+      '.praxloop/references/ or README.txt missing. Run "praxloop init" or "praxloop clean".'
+    );
+  }
+
+  // 6. ~/.praxloop-prefs.json
+  const prefsRead = readSavedPreferences(homeDir);
+  if (!prefsRead.exists) {
+    addCheck('saved_preferences', 'ok', `No ${prefsRead.prefsPath} (optional local defaults not set)`);
+  } else if (prefsRead.valid) {
+    const decisionCount = prefsRead.prefs?.decisions ? Object.keys(prefsRead.prefs.decisions).length : 0;
+    addCheck(
+      'saved_preferences',
+      'ok',
+      `Valid ${prefsRead.prefsPath} (version=${prefsRead.prefs?.version ?? 1}, decisions=${decisionCount})`
+    );
+  } else {
+    addCheck('saved_preferences', 'error', `Invalid ${prefsRead.prefsPath}: ${prefsRead.errors.join(' ')}`);
+  }
+
+  // 7. Local CLIs & Claude Stop hook
+  const bins = detectCliBinaries(env, platform);
+  const detectedTargets = detectInstalledClientTargets({ projectDir, homeDir, platform, env });
+  const installedBins = SUPPORTED_CLI_BINARIES.filter((b) => Boolean(bins[b]));
+  addCheck(
+    'local_clis',
+    'ok',
+    `CLI binaries: ${installedBins.length > 0 ? installedBins.join(', ') : 'none on PATH'}; client dirs: ${detectedTargets.length > 0 ? detectedTargets.join(', ') : 'none'}`,
+    { binaries: bins, targets: detectedTargets }
+  );
+
+  const hookState = detectClaudeStopHook({ projectDir, homeDir });
+  if (hookState.local.error || hookState.global.error) {
+    addCheck(
+      'claude_stop_hook',
+      'error',
+      `Malformed Claude settings.json: ${hookState.local.error || hookState.global.error}`
+    );
+  } else if (hookState.configured) {
+    const scopes = [];
+    if (hookState.local.configured && hookState.local.scriptExists) scopes.push('local');
+    if (hookState.global.configured && hookState.global.scriptExists) scopes.push('global');
+    addCheck('claude_stop_hook', 'ok', `Claude Code Stop hook configured (${scopes.join(', ')})`);
+  } else {
+    addCheck(
+      'claude_stop_hook',
+      'warn',
+      'Claude Code Stop hook not configured. Run "praxloop init --hook" to install it.'
+    );
+  }
+
+  // 8. Remote /healthz + /mcp probe
+  const { mcpUrl, healthUrl } = resolveRemoteUrls({ anchor: validAnchor, env });
+  try {
+    const safeHealthUrl = validateEndpointUrl(healthUrl).toString();
+    const res = await fetchImpl(safeHealthUrl, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      redirect: 'error',
+      signal: AbortSignal.timeout(5000),
+    });
+    const text = await res.text();
+    let detail = `HTTP ${res.status}`;
+    try {
+      const parsed = JSON.parse(text);
+      if (parsed && typeof parsed === 'object') {
+        detail = `HTTP ${res.status} (status=${parsed.status || 'unknown'})`;
+      }
+    } catch {
+      // Non-JSON response
+    }
+    addCheck('remote_healthz', res.ok ? 'ok' : 'error', `${healthUrl}: ${detail}`);
+  } catch (err) {
+    const msg = redactSecrets(err instanceof Error ? err.message : String(err), [secretToken]);
+    addCheck('remote_healthz', 'error', `${healthUrl}: unreachable (${msg})`);
+  }
+
+  try {
+    const initRpc = await callMcpJsonRpc(
+      mcpUrl,
+      {
+        jsonrpc: '2.0',
+        id: 'doctor-init',
+        method: 'initialize',
+        params: {
+          protocolVersion: '2025-03-26',
+          capabilities: {},
+          clientInfo: { name: 'praxloop-cli', version: getPackageVersion() },
+        },
+      },
+      { fetchImpl, timeoutMs: 5000 }
+    );
+    const serverVersion = initRpc?.result?.serverInfo?.version;
+    const toolsRpc = await callMcpJsonRpc(
+      mcpUrl,
+      {
+        jsonrpc: '2.0',
+        id: 'doctor-tools',
+        method: 'tools/list',
+        params: {},
+      },
+      { fetchImpl, timeoutMs: 5000 }
+    );
+    const toolsList = Array.isArray(toolsRpc?.result?.tools) ? toolsRpc.result.tools : [];
+    const versionOk = serverVersion === EXPECTED_MCP_SERVER_VERSION;
+    const toolsOk = toolsList.length === EXPECTED_MCP_TOOL_COUNT;
+    if (versionOk && toolsOk) {
+      addCheck(
+        'remote_mcp',
+        'ok',
+        `${mcpUrl}: server v${serverVersion}, ${toolsList.length} tools`,
+        { version: serverVersion, tool_count: toolsList.length }
+      );
+    } else {
+      addCheck(
+        'remote_mcp',
+        'error',
+        `${mcpUrl}: expected v${EXPECTED_MCP_SERVER_VERSION} and ${EXPECTED_MCP_TOOL_COUNT} tools, got v${serverVersion || 'unknown'} and ${toolsList.length} tools`,
+        { version: serverVersion || null, tool_count: toolsList.length }
+      );
+    }
+
+    if (validAnchor) {
+      const nextStepRpc = await callMcpJsonRpc(
+        mcpUrl,
+        {
+          jsonrpc: '2.0',
+          id: 'doctor-next-step',
+          method: 'tools/call',
+          params: {
+            name: 'get_next_step',
+            arguments: { project_token: validAnchor.project_token },
+          },
+        },
+        { fetchImpl, timeoutMs: 5000 }
+      );
+      const envObj = extractLoopEnvelopeFromMcpResult(nextStepRpc);
+      if (envObj?.recovery?.error_code === 'NOT_FOUND') {
+        addCheck('project_probe', 'warn', 'Project token was not found on server (may have expired or rotated).');
+      } else {
+        addCheck(
+          'project_probe',
+          'ok',
+          `Live project state reachable (phase=${envObj.phase}, loop_status=${envObj.loop_status})`
+        );
+      }
+    }
+  } catch (err) {
+    const msg = redactSecrets(err instanceof Error ? err.message : String(err), [secretToken]);
+    addCheck('remote_mcp', 'error', `${mcpUrl}: probe failed (${msg})`);
+  }
+
+  const errorCount = checks.filter((c) => c.status === 'error').length;
+  const warningCount = checks.filter((c) => c.status === 'warn').length;
+  const ok = errorCount === 0;
+
+  if (json) {
+    stdout.write(
+      JSON.stringify({ ok, errors: errorCount, warnings: warningCount, checks }, null, 2) + '\n'
+    );
+  } else {
+    stdout.write('Praxloop Doctor:\n');
+    for (const c of checks) {
+      const tag = c.status === 'ok' ? 'OK  ' : c.status === 'warn' ? 'WARN' : 'ERR ';
+      stdout.write(`  [${tag}] ${c.name}: ${c.detail}\n`);
+    }
+    stdout.write(`\nSummary: ${checks.length} checks, ${errorCount} error(s), ${warningCount} warning(s)\n`);
+  }
+
+  return ok ? 0 : 1;
+}
+
+async function runPrefsCommand({ rest, flags, homeDir, interactive, stdin, stdout, stderr }) {
+  const action = (rest[0] || 'view').toLowerCase();
+
+  if (action === 'path') {
+    const prefsPath = getPrefsPath(homeDir);
+    if (flags.json) {
+      stdout.write(JSON.stringify({ path: prefsPath }, null, 2) + '\n');
+    } else {
+      stdout.write(`${prefsPath}\n`);
+    }
+    return 0;
+  }
+
+  if (action === 'view' || action === 'show') {
+    const read = readSavedPreferences(homeDir);
+    if (!read.valid) {
+      if (flags.json) {
+        stdout.write(JSON.stringify(read, null, 2) + '\n');
+      } else {
+        stderr.write(`Invalid preferences file at ${read.prefsPath}: ${read.errors.join(' ')}\n`);
+      }
+      return 1;
+    }
+    if (flags.json) {
+      stdout.write(JSON.stringify({ exists: read.exists, path: read.prefsPath, prefs: read.prefs }, null, 2) + '\n');
+    } else if (!read.exists) {
+      stdout.write(`No preferences file found at ${read.prefsPath}.\n`);
+    } else {
+      stdout.write(`Preferences file: ${read.prefsPath}\n`);
+      stdout.write(JSON.stringify(read.prefs, null, 2) + '\n');
+    }
+    return 0;
+  }
+
+  if (action === 'validate') {
+    const read = readSavedPreferences(homeDir);
+    if (flags.json) {
+      stdout.write(JSON.stringify({ exists: read.exists, valid: read.valid, path: read.prefsPath, errors: read.errors }, null, 2) + '\n');
+    } else if (!read.exists) {
+      stdout.write(`No preferences file found at ${read.prefsPath} (valid empty state).\n`);
+    } else if (read.valid) {
+      stdout.write(`Valid preferences schema at ${read.prefsPath}.\n`);
+    } else {
+      stderr.write(`Invalid preferences at ${read.prefsPath}: ${read.errors.join(' ')}\n`);
+    }
+    return read.valid ? 0 : 1;
+  }
+
+  if (action === 'set') {
+    const key = rest[1];
+    const value = rest[2];
+    if (!key || value === undefined) {
+      stderr.write('Usage: praxloop prefs set <key> <value>\n');
+      return 1;
+    }
+    try {
+      const updated = setSavedPreference(homeDir, key, value);
+      if (flags.json) {
+        stdout.write(JSON.stringify({ ok: true, ...updated }, null, 2) + '\n');
+      } else {
+        const backupNote = updated.backupPath ? ` (backup: ${updated.backupPath})` : '';
+        stdout.write(`Updated ${updated.prefsPath}${backupNote}\n`);
+      }
+      return 0;
+    } catch (err) {
+      stderr.write(`Error: ${err instanceof Error ? err.message : String(err)}\n`);
+      return 1;
+    }
+  }
+
+  if (action === 'clear' || action === 'reset') {
+    const prefsPath = getPrefsPath(homeDir);
+    if (!flags.yes) {
+      if (!interactive) {
+        stderr.write(`Refusing to clear ${prefsPath} without --yes in non-interactive mode.\n`);
+        return 1;
+      }
+      const confirmed = await promptYesNo({
+        message: `Clear local preferences at ${prefsPath}? (y/N): `,
+        stdin,
+        stdout,
+      });
+      if (!confirmed) {
+        stdout.write('Cancelled.\n');
+        return 0;
+      }
+    }
+    const res = clearSavedPreferences(homeDir);
+    if (flags.json) {
+      stdout.write(JSON.stringify({ ok: true, ...res }, null, 2) + '\n');
+    } else if (!res.existed) {
+      stdout.write(`No preferences file found at ${res.prefsPath}.\n`);
+    } else {
+      stdout.write(`Cleared ${res.prefsPath} (backup: ${res.backupPath})\n`);
+    }
+    return 0;
+  }
+
+  stderr.write(`Unknown prefs subcommand "${action}". Expected: view, show, path, validate, set, clear, reset.\n`);
+  return 1;
+}
+
+function formatSnapshotLine(snap) {
+  const ts = new Date().toISOString();
+  const milestone = snap.active_milestone_code || snap.current_milestone || '-';
+  const reqs =
+    typeof snap.requirements_verified === 'number' && typeof snap.requirements_total === 'number'
+      ? `${snap.requirements_verified}/${snap.requirements_total}`
+      : snap.verified_reqs || '-';
+  const bugs = typeof snap.open_bugs === 'number' ? snap.open_bugs : '-';
+  const cycle = snap.improvement_cycle ?? snap.loop_iteration ?? 1;
+  return `[${ts}] phase=${snap.phase || '-'} cycle=${cycle} milestone=${milestone} reqs=${reqs} bugs=${bugs}`;
+}
+
+function snapshotFromEnvelope(env) {
+  const s = env?.state_snapshot || {};
+  return {
+    phase: env?.phase,
+    loop_status: env?.loop_status,
+    completion_percent: env?.completion_percent,
+    loop_iteration: s.loop_iteration,
+    improvement_cycle: s.improvement_cycle,
+    active_milestone_code: s.current_milestone,
+    milestones_passed: s.milestones_passed,
+    milestones_total: s.milestones_total,
+    verified_reqs: s.verified_reqs,
+    open_bugs: s.open_bugs,
+    visual_review_status: s.visual_review_status,
+    paused: s.paused === true,
+  };
+}
+
+function parseSseFrame(block) {
+  let eventName = 'message';
+  const dataLines = [];
+  for (const line of block.split(/\r?\n/)) {
+    if (!line || line.startsWith(':')) continue;
+    if (line.startsWith('event:')) {
+      eventName = line.slice(6).trim();
+    } else if (line.startsWith('data:')) {
+      dataLines.push(line.slice(5).trimStart());
+    }
+  }
+  if (dataLines.length === 0) return null;
+  const rawData = dataLines.join('\n');
+  let data = rawData;
+  try {
+    data = JSON.parse(rawData);
+  } catch {
+    // Leave as raw string
+  }
+  return { event: eventName, data };
+}
+
+function sleepAbortable(ms, signal) {
+  if (signal?.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+async function runTailCommand({ projectDir, flags, fetchImpl, signal, stdout, stderr }) {
+  const anchorRead = readPraxloopAnchor(projectDir);
+  if (!anchorRead.ok) {
+    stderr.write(`Error: ${anchorRead.error}\n`);
+    return 1;
+  }
+  const val = validatePraxloopAnchor(anchorRead.anchor);
+  if (!val.valid) {
+    const reasons = [...val.missing.map((k) => `missing ${k}`), ...val.errors];
+    stderr.write(`Error: Invalid .praxloop.json (${reasons.join('; ')})\n`);
+    return 1;
+  }
+
+  const { project_token: token, view_id: viewId, endpoint } = anchorRead.anchor;
+  let validatedEndpoint;
+  try {
+    validatedEndpoint = validateEndpointUrl(endpoint);
+  } catch (err) {
+    stderr.write(`Error: Invalid endpoint in .praxloop.json (${err instanceof Error ? err.message : String(err)})\n`);
+    return 1;
+  }
+  const sseUrl = `${validatedEndpoint.origin}/api/sse/${encodeURIComponent(viewId)}`;
+  const pollInterval = Math.max(1000, flags.intervalMs || 3000);
+
+  const controller = new AbortController();
+  const onExternalAbort = () => controller.abort();
+  const onSigInt = () => controller.abort();
+  const onSigTerm = () => controller.abort();
+  if (signal) {
+    if (signal.aborted) controller.abort();
+    else signal.addEventListener('abort', onExternalAbort, { once: true });
+  }
+  process.on('SIGINT', onSigInt);
+  process.on('SIGTERM', onSigTerm);
+
+  const emit = (kind, payload, formatted) => {
+    if (flags.json) {
+      stdout.write(redactSecrets(JSON.stringify({ event: kind, data: payload }), [token]) + '\n');
+    } else {
+      stdout.write(redactSecrets(formatted, [token]) + '\n');
+    }
+  };
+
+  try {
+    let shouldPoll = Boolean(flags.poll);
+
+    if (!shouldPoll) {
+      try {
+        const res = await fetchImpl(sseUrl, {
+          method: 'GET',
+          headers: { Accept: 'text/event-stream' },
+          redirect: 'error',
+          signal: controller.signal,
+        });
+        if (!res.ok || !res.body) {
+          if (!flags.json) {
+            stderr.write(`[tail] SSE unavailable (HTTP ${res.status}); falling back to MCP polling.\n`);
+          }
+          shouldPoll = true;
+        } else {
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+          try {
+            while (!controller.signal.aborted) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              buffer += decoder.decode(value, { stream: true });
+              let sepIdx;
+              while ((sepIdx = buffer.search(/\r?\n\r?\n/)) !== -1) {
+                const match = buffer.match(/\r?\n\r?\n/);
+                const sepLen = match ? match[0].length : 2;
+                const block = buffer.slice(0, sepIdx);
+                buffer = buffer.slice(sepIdx + sepLen);
+                const frame = parseSseFrame(block);
+                if (!frame) continue;
+                if (frame.event === 'snapshot' && frame.data && typeof frame.data === 'object') {
+                  emit('snapshot', frame.data, formatSnapshotLine(frame.data));
+                  if (flags.once) {
+                    controller.abort();
+                    break;
+                  }
+                } else if (frame.event === 'activity' && frame.data && typeof frame.data === 'object') {
+                  const ev = frame.data;
+                  const ts = ev.timestamp || new Date().toISOString();
+                  emit(
+                    'activity',
+                    ev,
+                    `[${ts}] ${ev.eventType || 'ACTIVITY'} (${ev.phase || '-'}): ${ev.summary || ''}`
+                  );
+                  if (flags.once) {
+                    controller.abort();
+                    break;
+                  }
+                } else {
+                  emit(frame.event, frame.data, `[${new Date().toISOString()}] ${frame.event}: ${JSON.stringify(frame.data)}`);
+                  if (flags.once) {
+                    controller.abort();
+                    break;
+                  }
+                }
+              }
+            }
+          } finally {
+            await reader.cancel().catch(() => {});
+          }
+          if (!flags.once && !controller.signal.aborted) {
+            shouldPoll = true;
+          }
+        }
+      } catch (err) {
+        if (controller.signal.aborted) {
+          return 0;
+        }
+        const msg = redactSecrets(err instanceof Error ? err.message : String(err), [token]);
+        if (!flags.json) {
+          stderr.write(`[tail] SSE stream ended (${msg}); falling back to MCP polling.\n`);
+        }
+        shouldPoll = true;
+      }
+    }
+
+    if (shouldPoll && !controller.signal.aborted) {
+      let lastKey = null;
+      while (!controller.signal.aborted) {
+        let envelope;
+        try {
+          let rpcRes;
+          try {
+            rpcRes = await callMcpJsonRpc(
+              endpoint,
+              {
+                jsonrpc: '2.0',
+                id: 'tail-report',
+                method: 'tools/call',
+                params: { name: 'get_project_report', arguments: { project_token: token } },
+              },
+              { fetchImpl, timeoutMs: 5000 }
+            );
+          } catch {
+            rpcRes = await callMcpJsonRpc(
+              endpoint,
+              {
+                jsonrpc: '2.0',
+                id: 'tail-next',
+                method: 'tools/call',
+                params: { name: 'get_next_step', arguments: { project_token: token } },
+              },
+              { fetchImpl, timeoutMs: 5000 }
+            );
+          }
+          envelope = extractLoopEnvelopeFromMcpResult(rpcRes);
+        } catch (err) {
+          if (controller.signal.aborted) break;
+          const msg = redactSecrets(err instanceof Error ? err.message : String(err), [token]);
+          stderr.write(`[tail] Poll failed: ${msg}\n`);
+          if (flags.once) return 1;
+          await sleepAbortable(pollInterval, controller.signal);
+          continue;
+        }
+
+        const snap = snapshotFromEnvelope(envelope);
+        const key = JSON.stringify(snap);
+        if (key !== lastKey) {
+          lastKey = key;
+          emit('snapshot', snap, formatSnapshotLine(snap));
+        }
+        if (flags.once) break;
+        await sleepAbortable(pollInterval, controller.signal);
+      }
+    }
+
+    return 0;
+  } finally {
+    process.removeListener('SIGINT', onSigInt);
+    process.removeListener('SIGTERM', onSigTerm);
+    signal?.removeEventListener('abort', onExternalAbort);
+  }
+}
+
+function streamHashFile(filePath, maxBytes) {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash('sha256');
+    let total = 0;
+    const stream = fs.createReadStream(filePath);
+    stream.on('data', (chunk) => {
+      total += chunk.length;
+      if (total > maxBytes) {
+        stream.destroy();
+        reject(new Error(`File exceeds maximum size of ${maxBytes} bytes.`));
+        return;
+      }
+      hash.update(chunk);
+    });
+    stream.on('error', (err) => reject(err));
+    stream.on('end', () => {
+      if (total <= 0) {
+        reject(new Error('File is empty (0 bytes).'));
+        return;
+      }
+      resolve({ sizeBytes: total, sha256: hash.digest('hex') });
+    });
+  });
+}
+
+async function runHashCommand({ rest, projectDir, allowExternal = false, stdout, stderr }) {
+  if (rest.length === 0) {
+    stderr.write('Usage: praxloop hash <files...> [--dir <path>] [--allow-external]\n');
+    return 1;
+  }
+  if (rest.length > MAX_HASH_FILES) {
+    stderr.write(`Error: Too many files (${rest.length}; max ${MAX_HASH_FILES}).\n`);
+    return 1;
+  }
+
+  let realProjectDir;
+  try {
+    realProjectDir = fs.realpathSync(projectDir);
+  } catch (err) {
+    stderr.write(`Error: Cannot resolve workspace directory: ${err instanceof Error ? err.message : String(err)}\n`);
+    return 1;
+  }
+
+  let cumulativeBytes = 0;
+  const results = [];
+  for (const inputPath of rest) {
+    const resolved = path.isAbsolute(inputPath) ? inputPath : path.resolve(projectDir, inputPath);
+    let stat;
+    try {
+      stat = fs.lstatSync(resolved);
+    } catch (err) {
+      stderr.write(`Error: Cannot inspect "${inputPath}": ${err instanceof Error ? err.message : String(err)}\n`);
+      return 1;
+    }
+
+    if (stat.isSymbolicLink()) {
+      stderr.write(`Error: Symbolic links are not allowed: ${inputPath}\n`);
+      return 1;
+    }
+    if (!stat.isFile()) {
+      stderr.write(`Error: Path is not a regular file: ${inputPath}\n`);
+      return 1;
+    }
+
+    let realTarget;
+    try {
+      realTarget = fs.realpathSync(resolved);
+    } catch (err) {
+      stderr.write(`Error: Cannot resolve "${inputPath}": ${err instanceof Error ? err.message : String(err)}\n`);
+      return 1;
+    }
+
+    if (!allowExternal) {
+      const rel = path.relative(realProjectDir, realTarget);
+      if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+        stderr.write(`Error: Path escapes workspace root (pass --allow-external to override): ${inputPath}\n`);
+        return 1;
+      }
+    }
+
+    if (stat.size <= 0) {
+      stderr.write(`Error: File is empty (0 bytes): ${inputPath}\n`);
+      return 1;
+    }
+    if (stat.size > MAX_LOCAL_EVIDENCE_BYTES) {
+      stderr.write(
+        `Error: File exceeds maximum size of ${MAX_LOCAL_EVIDENCE_BYTES} bytes (${stat.size} bytes): ${inputPath}\n`
+      );
+      return 1;
+    }
+    if (cumulativeBytes + stat.size > MAX_HASH_TOTAL_BYTES) {
+      stderr.write(
+        `Error: Total size exceeds maximum batch cap of ${MAX_HASH_TOTAL_BYTES} bytes.\n`
+      );
+      return 1;
+    }
+
+    let hashed;
+    try {
+      hashed = await streamHashFile(realTarget, MAX_LOCAL_EVIDENCE_BYTES);
+    } catch (err) {
+      stderr.write(`Error: Failed to hash "${inputPath}": ${err instanceof Error ? err.message : String(err)}\n`);
+      return 1;
+    }
+
+    cumulativeBytes += hashed.sizeBytes;
+    if (cumulativeBytes > MAX_HASH_TOTAL_BYTES) {
+      stderr.write(
+        `Error: Total size exceeds maximum batch cap of ${MAX_HASH_TOTAL_BYTES} bytes.\n`
+      );
+      return 1;
+    }
+
+    const normalizedPath = inputPath.replace(/\\/g, '/');
+    const label = path.posix.basename(normalizedPath);
+    results.push({
+      path: normalizedPath,
+      label,
+      size_bytes: hashed.sizeBytes,
+      sha256: hashed.sha256,
+    });
+  }
+
+  stdout.write(JSON.stringify(results, null, 2) + '\n');
+  return 0;
+}
+
 export async function runCli(argv, io = {}) {
   const stdout = io.stdout || process.stdout;
   const stderr = io.stderr || process.stderr;
@@ -190,6 +1060,7 @@ export async function runCli(argv, io = {}) {
   const fetchImpl = io.fetchImpl || globalThis.fetch;
   const execImpl = io.execImpl || defaultExecCommand;
   const openBrowserImpl = io.openBrowserImpl || ((url) => defaultOpenBrowser(url, platform));
+  const isInteractive = Boolean(io.interactive ?? (stdin.isTTY && stdout.isTTY));
 
   let parsed;
   try {
@@ -200,7 +1071,8 @@ export async function runCli(argv, io = {}) {
     return 1;
   }
 
-  const { command, flags } = parsed;
+  const { rest, flags } = parsed;
+  const command = parsed.command || (flags.cleanConfig ? 'clean' : '');
 
   if (flags.version) {
     stdout.write(`${getPackageVersion()}\n`);
@@ -214,6 +1086,33 @@ export async function runCli(argv, io = {}) {
 
   const projectDir = path.resolve(cwd, flags.dir || '.');
 
+  if (command === 'clean') {
+    try {
+      const cleanup = cleanPraxloopConfigs(projectDir, { archiveActive: flags.archiveActive });
+      const refs = ensureReferencesDir(projectDir);
+      if (flags.json) {
+        stdout.write(JSON.stringify({ ok: true, cleanup, references: refs }, null, 2) + '\n');
+      } else {
+        if (cleanup.deleted.length > 0) {
+          stdout.write(`[clean] Deleted stray variants: ${cleanup.deleted.join(', ')}\n`);
+        }
+        if (cleanup.archived.length > 0) {
+          stdout.write(
+            `[clean] Archived ${cleanup.archived.map((a) => `${a.from} -> ${a.to}`).join(', ')}\n`
+          );
+        }
+        if (cleanup.deleted.length === 0 && cleanup.archived.length === 0) {
+          stdout.write('[clean] Workspace config hygiene is already clean.\n');
+        }
+        stdout.write(`[references] Ready at ${refs.referencesDir}\n`);
+      }
+      return 0;
+    } catch (err) {
+      stderr.write(`Error: ${err instanceof Error ? err.message : String(err)}\n`);
+      return 1;
+    }
+  }
+
   if (command === 'init') {
     try {
       for (const c of flags.clients) {
@@ -225,11 +1124,13 @@ export async function runCli(argv, io = {}) {
         }
       }
 
+      const cleanup = cleanPraxloopConfigs(projectDir, { archiveActive: flags.archiveActive });
+      const refs = ensureReferencesDir(projectDir);
+
       const detected = detectInstalledClientTargets({ projectDir, homeDir, platform, env });
       let selectedClients = [...new Set(flags.clients)];
 
       if (selectedClients.length === 0) {
-        const isInteractive = Boolean(io.interactive ?? (stdin.isTTY && stdout.isTTY));
         if (flags.yes || !isInteractive) {
           selectedClients = detected.length > 0 ? detected : ['cursor'];
         } else {
@@ -238,6 +1139,7 @@ export async function runCli(argv, io = {}) {
       }
 
       const cliBins = detectCliBinaries(env, platform);
+      const clientResults = [];
 
       for (const clientId of selectedClients) {
         const target = getClientConfigTarget(clientId, {
@@ -250,41 +1152,165 @@ export async function runCli(argv, io = {}) {
 
         if (target.kind === 'command') {
           if (flags.noExec || !cliBins.claude) {
-            stdout.write(`[${target.label}] Run:\n  ${CLAUDE_CODE_ADD_CMD}\n`);
+            if (!flags.json) {
+              stdout.write(`[${target.label}] Run:\n  ${CLAUDE_CODE_ADD_CMD}\n`);
+            }
+            clientResults.push({ client: clientId, mode: 'manual', command: CLAUDE_CODE_ADD_CMD });
           } else {
             const res = execImpl(target.command, target.args, { cwd: projectDir, env });
             if (res.status === 0) {
-              stdout.write(`[${target.label}] Configured via: ${CLAUDE_CODE_ADD_CMD}\n`);
+              if (!flags.json) {
+                stdout.write(`[${target.label}] Configured via: ${CLAUDE_CODE_ADD_CMD}\n`);
+              }
+              clientResults.push({ client: clientId, mode: 'executed', status: 0 });
             } else {
-              stderr.write(
-                `[${target.label}] Command failed (exit ${res.status}). Run manually:\n  ${CLAUDE_CODE_ADD_CMD}\n`
-              );
-              if (res.stderr) stderr.write(`${res.stderr.trim()}\n`);
+              if (!flags.json) {
+                stderr.write(
+                  `[${target.label}] Command failed (exit ${res.status}). Run manually:\n  ${CLAUDE_CODE_ADD_CMD}\n`
+                );
+                if (res.stderr) stderr.write(`${res.stderr.trim()}\n`);
+              }
+              clientResults.push({ client: clientId, mode: 'failed', status: res.status });
             }
           }
           continue;
         }
 
         const result = applyClientConfigTarget(target);
-        const backupNote = result.backupPath ? ` (backup: ${result.backupPath})` : '';
-        stdout.write(`[${target.label}] Updated ${result.configPath}${backupNote}\n`);
+        clientResults.push({ client: clientId, ...result });
+        if (!flags.json) {
+          const backupNote = result.backupPath ? ` (backup: ${result.backupPath})` : '';
+          stdout.write(`[${target.label}] Updated ${result.configPath}${backupNote}\n`);
+        }
       }
 
       const gitignoreRes = appendGitignoreEntries(projectDir);
-      if (gitignoreRes.changed) {
+      if (!flags.json) {
+        if (cleanup.deleted.length > 0) {
+          stdout.write(`[clean] Deleted stray variants: ${cleanup.deleted.join(', ')}\n`);
+        }
+        if (cleanup.archived.length > 0) {
+          stdout.write(
+            `[clean] Archived ${cleanup.archived.map((a) => `${a.from} -> ${a.to}`).join(', ')}\n`
+          );
+        }
         stdout.write(
-          `[gitignore] Added ${gitignoreRes.added.join(', ')} to ${gitignoreRes.path}\n`
+          refs.createdReadme
+            ? `[references] Created ${refs.referencesDir} and README.txt\n`
+            : `[references] Verified ${refs.referencesDir}\n`
         );
-      } else {
-        stdout.write(`[gitignore] ${gitignoreRes.path} already includes Praxloop entries\n`);
+        if (gitignoreRes.changed) {
+          stdout.write(
+            `[gitignore] Added ${gitignoreRes.added.join(', ')} to ${gitignoreRes.path}\n`
+          );
+        } else {
+          stdout.write(`[gitignore] ${gitignoreRes.path} already includes Praxloop entries\n`);
+        }
       }
 
-      stdout.write('\nNext step: Run praxloop_build in your client to start a tracked build.\n');
+      let hookResult = null;
+      let installHook = flags.hook || flags.globalHook;
+      if (!installHook && isInteractive && !flags.yes && (selectedClients.includes('claude-code') || detected.includes('claude-code'))) {
+        installHook = await promptYesNo({
+          message: 'Install Claude Code Stop hook (.claude/hooks/praxloop-stop.mjs)? (y/N): ',
+          stdin,
+          stdout,
+        });
+      }
+      if (installHook) {
+        hookResult = installClaudeStopHook({
+          projectDir,
+          homeDir,
+          globalHook: flags.globalHook,
+        });
+        if (!flags.json) {
+          const hookBak = hookResult.hookBackupPath ? ` (backup: ${hookResult.hookBackupPath})` : '';
+          const setBak = hookResult.settingsBackupPath
+            ? ` (backup: ${hookResult.settingsBackupPath})`
+            : '';
+          stdout.write(`[hook] Wrote ${hookResult.hookPath}${hookBak}\n`);
+          stdout.write(`[hook] Merged Stop hook into ${hookResult.settingsPath}${setBak}\n`);
+        }
+      }
+
+      if (flags.json) {
+        stdout.write(
+          JSON.stringify(
+            {
+              ok: true,
+              clients: clientResults,
+              cleanup,
+              references: refs,
+              gitignore: gitignoreRes,
+              hook: hookResult,
+            },
+            null,
+            2
+          ) + '\n'
+        );
+      } else {
+        stdout.write('\nNext step: Run praxloop_build in your client to start a tracked build.\n');
+      }
       return 0;
     } catch (err) {
       stderr.write(`Error: ${err instanceof Error ? err.message : String(err)}\n`);
       return 1;
     }
+  }
+
+  if (command === 'doctor') {
+    return await runDoctorCommand({
+      projectDir,
+      homeDir,
+      platform,
+      env,
+      fetchImpl,
+      json: flags.json,
+      stdout,
+    });
+  }
+
+  if (command === 'prefs') {
+    return await runPrefsCommand({
+      rest,
+      flags,
+      homeDir,
+      interactive: isInteractive,
+      stdin,
+      stdout,
+      stderr,
+    });
+  }
+
+  if (command === 'tail') {
+    return await runTailCommand({
+      projectDir,
+      flags,
+      fetchImpl,
+      signal: io.signal,
+      stdout,
+      stderr,
+    });
+  }
+
+  if (command === 'hash') {
+    return await runHashCommand({
+      rest,
+      projectDir,
+      allowExternal: flags.allowExternal,
+      stdout,
+      stderr,
+    });
+  }
+
+  if (command === 'hook-stop') {
+    return await runStopHook({
+      stdin,
+      stdout,
+      stderr,
+      cwd: projectDir,
+      fetchImpl,
+    });
   }
 
   if (command === 'open') {
@@ -327,6 +1353,23 @@ export async function runCli(argv, io = {}) {
       return 1;
     }
     const a = read.anchor;
+    if (flags.json) {
+      stdout.write(
+        JSON.stringify(
+          {
+            anchor_path: read.anchorPath,
+            view_id: a.view_id || null,
+            domain_pack: a.domain_pack || null,
+            endpoint: a.endpoint || null,
+            live_dashboard_url: a.live_dashboard_url || null,
+            project_token: maskProjectToken(a.project_token),
+          },
+          null,
+          2
+        ) + '\n'
+      );
+      return 0;
+    }
     stdout.write(`Anchor file:    ${read.anchorPath}\n`);
     stdout.write(`View ID:        ${typeof a.view_id === 'string' && a.view_id ? a.view_id : '(not set)'}\n`);
     stdout.write(`Project Type:   ${typeof a.domain_pack === 'string' && a.domain_pack ? a.domain_pack : '(not set)'}\n`);
@@ -348,29 +1391,24 @@ export async function runCli(argv, io = {}) {
     stdout.write('\nServer Health Check:\n');
     let serverOk = false;
     try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 5000);
+      const res = await fetchImpl(PRAXLOOP_HEALTH_URL, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        redirect: 'error',
+        signal: AbortSignal.timeout(5000),
+      });
+      const text = await res.text();
+      let summary = `HTTP ${res.status}`;
       try {
-        const res = await fetchImpl(PRAXLOOP_HEALTH_URL, {
-          method: 'GET',
-          headers: { Accept: 'application/json' },
-          signal: controller.signal,
-        });
-        const text = await res.text();
-        let summary = `HTTP ${res.status}`;
-        try {
-          const json = JSON.parse(text);
-          if (json && typeof json === 'object') {
-            summary = `HTTP ${res.status} (status=${json.status || 'unknown'})`;
-          }
-        } catch {
-          // Non-JSON response
+        const json = JSON.parse(text);
+        if (json && typeof json === 'object') {
+          summary = `HTTP ${res.status} (status=${json.status || 'unknown'})`;
         }
-        stdout.write(`  ${PRAXLOOP_HEALTH_URL}: ${summary}\n`);
-        serverOk = res.ok;
-      } finally {
-        clearTimeout(timer);
+      } catch {
+        // Non-JSON response
       }
+      stdout.write(`  ${PRAXLOOP_HEALTH_URL}: ${summary}\n`);
+      serverOk = res.ok;
     } catch (err) {
       stderr.write(
         `  ${PRAXLOOP_HEALTH_URL}: unreachable (${err instanceof Error ? err.message : String(err)})\n`

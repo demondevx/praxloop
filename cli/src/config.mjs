@@ -35,9 +35,102 @@ export const SUPPORTED_CLIENT_TARGETS = [
 
 export const GITIGNORE_ENTRIES = [
   '.praxloop.json',
-  '.praxloop-old.json',
+  '.praxloop-old*.json',
   '.praxloop/',
 ];
+
+export const ANCHOR_REQUIRED_KEYS = [
+  'project_token',
+  'view_id',
+  'live_dashboard_url',
+  'endpoint',
+  'domain_pack',
+];
+
+export const PROTECTED_RULES_FILES = new Set([
+  '.praxloop-rules.md',
+  '.praxloop-rules.json',
+]);
+
+export const REFERENCES_README_TEXT = [
+  'Praxloop Visual References (.praxloop/references/)',
+  '',
+  'Drop up to 10 .png, .jpg/.jpeg, or .webp reference images in this directory anytime.',
+  'During PHASE_2B_VISUAL_REVIEW, Praxloop scans this folder automatically to guide',
+  'lighting, palette, composition, and UI craft.',
+  '',
+  'Reference images are inspiration only. All shipped assets must be 100% original.',
+  '',
+].join('\n');
+
+export const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+export function safeJsonParse(raw) {
+  return JSON.parse(raw, (key, value) => {
+    if (FORBIDDEN_JSON_KEYS.has(key)) {
+      return undefined;
+    }
+    return value;
+  });
+}
+
+export function assertNotSymlink(targetPath) {
+  try {
+    const stat = fs.lstatSync(targetPath);
+    if (stat.isSymbolicLink()) {
+      throw new Error(`Refusing to operate on symbolic link: ${targetPath}`);
+    }
+    return stat;
+  } catch (err) {
+    if (err && err.code === 'ENOENT') {
+      return null;
+    }
+    throw err;
+  }
+}
+
+export function validateEndpointUrl(rawUrl) {
+  let url;
+  try {
+    url = new URL(String(rawUrl ?? '').trim());
+  } catch {
+    throw new Error('Invalid URL.');
+  }
+
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  const isLoopback = host === 'localhost' || host === '127.0.0.1' || host === '::1';
+
+  if (url.protocol === 'http:') {
+    if (!isLoopback) {
+      throw new Error(`Insecure http endpoint rejected for non-loopback host "${host}". Use https.`);
+    }
+  } else if (url.protocol !== 'https:') {
+    throw new Error(`Unsupported endpoint protocol: ${url.protocol}`);
+  }
+
+  if (
+    host === '0.0.0.0' ||
+    host === '::' ||
+    host.startsWith('169.254.') ||
+    host.startsWith('fe80:') ||
+    host.startsWith('::ffff:169.254.') ||
+    host === '::ffff:0.0.0.0'
+  ) {
+    throw new Error(`Rejected restricted or link-local endpoint host "${host}".`);
+  }
+
+  return url;
+}
+
+export function redactSecrets(text, knownSecrets = []) {
+  let out = typeof text === 'string' ? text : String(text ?? '');
+  for (const secret of knownSecrets) {
+    if (typeof secret === 'string' && secret.trim().length > 0) {
+      out = out.split(secret.trim()).join('pxl_***');
+    }
+  }
+  return out.replace(/pxl_[A-Za-z0-9_-]{6,}/g, 'pxl_***');
+}
 
 export function maskProjectToken(token) {
   if (typeof token !== 'string') return '(not set)';
@@ -48,13 +141,62 @@ export function maskProjectToken(token) {
   return `${prefix}****...${trimmed.slice(-4)}`;
 }
 
+export function validatePraxloopAnchor(anchor) {
+  if (!anchor || typeof anchor !== 'object' || Array.isArray(anchor)) {
+    return { valid: false, missing: [...ANCHOR_REQUIRED_KEYS], errors: ['Anchor must be a JSON object.'] };
+  }
+  const missing = [];
+  const errors = [];
+  for (const key of ANCHOR_REQUIRED_KEYS) {
+    const val = anchor[key];
+    if (typeof val !== 'string' || val.trim().length === 0) {
+      missing.push(key);
+    }
+  }
+  for (const urlKey of ['endpoint', 'live_dashboard_url']) {
+    const val = anchor[urlKey];
+    if (typeof val === 'string' && val.trim().length > 0) {
+      try {
+        const parsed = new URL(val.trim());
+        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+          errors.push(`${urlKey} must use http or https.`);
+        }
+      } catch {
+        errors.push(`${urlKey} is not a valid URL.`);
+      }
+    }
+  }
+  return {
+    valid: missing.length === 0 && errors.length === 0,
+    missing,
+    errors,
+  };
+}
+
 export function readPraxloopAnchor(projectDir) {
   const anchorPath = path.join(projectDir, '.praxloop.json');
-  if (!fs.existsSync(anchorPath)) {
+  let stat;
+  try {
+    stat = fs.lstatSync(anchorPath);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') {
+      return {
+        ok: false,
+        anchorPath,
+        error: `No .praxloop.json found in ${projectDir}. Start a Praxloop project first.`,
+      };
+    }
     return {
       ok: false,
       anchorPath,
-      error: `No .praxloop.json found in ${projectDir}. Start a Praxloop project first.`,
+      error: `Failed to inspect ${anchorPath}: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+  if (stat.isSymbolicLink() || !stat.isFile()) {
+    return {
+      ok: false,
+      anchorPath,
+      error: `${anchorPath} must be a regular file (symlinks are not allowed).`,
     };
   }
   let raw;
@@ -69,7 +211,7 @@ export function readPraxloopAnchor(projectDir) {
   }
   let parsed;
   try {
-    parsed = JSON.parse(raw);
+    parsed = safeJsonParse(raw);
   } catch (err) {
     return {
       ok: false,
@@ -85,6 +227,223 @@ export function readPraxloopAnchor(projectDir) {
     };
   }
   return { ok: true, anchorPath, anchor: parsed };
+}
+
+export function isOldAnchorFileName(name) {
+  return /^\.praxloop-old.*\.json$/i.test(name);
+}
+
+export function isUnrelatedPraxloopVariantName(name) {
+  if (!/^\.praxloop.*\.json$/i.test(name)) return false;
+  if (name === '.praxloop.json') return false;
+  if (PROTECTED_RULES_FILES.has(name)) return false;
+  if (isOldAnchorFileName(name)) return false;
+  return true;
+}
+
+export function getNextArchivedConfigName(historyDir, reserved = new Set()) {
+  for (let idx = 0; idx < 10_000; idx++) {
+    const candidate = idx === 0 ? '.praxloop-old.json' : `.praxloop-old${idx}.json`;
+    if (reserved.has(candidate)) continue;
+    if (fs.existsSync(path.join(historyDir, candidate))) continue;
+    reserved.add(candidate);
+    return candidate;
+  }
+  throw new Error('Unable to allocate an unused .praxloop-old archive filename.');
+}
+
+function moveFileSafely(srcPath, destPath) {
+  try {
+    fs.renameSync(srcPath, destPath);
+  } catch (err) {
+    if (err && err.code === 'EXDEV') {
+      fs.copyFileSync(srcPath, destPath);
+      fs.unlinkSync(srcPath);
+    } else {
+      throw err;
+    }
+  }
+}
+
+export function cleanPraxloopConfigs(projectDir, options = {}) {
+  const archiveActive = Boolean(options.archiveActive);
+  const historyDir = path.join(projectDir, '.praxloop', 'confighistory');
+  const deleted = [];
+  const archived = [];
+
+  if (!fs.existsSync(projectDir)) {
+    return { deleted, archived, historyDir };
+  }
+
+  const entries = fs.readdirSync(projectDir, { withFileTypes: true });
+  const unrelatedFiles = [];
+  const oldFiles = [];
+  let hasActive = false;
+
+  for (const entry of entries) {
+    const name = entry.name;
+    if (PROTECTED_RULES_FILES.has(name)) continue;
+    const isSymlink = entry.isSymbolicLink();
+    if (!entry.isFile() && !isSymlink) continue;
+
+    if (isSymlink) {
+      if (
+        (archiveActive && name === '.praxloop.json') ||
+        isOldAnchorFileName(name) ||
+        isUnrelatedPraxloopVariantName(name)
+      ) {
+        fs.unlinkSync(path.join(projectDir, name));
+        deleted.push(name);
+      }
+      continue;
+    }
+
+    if (name === '.praxloop.json') {
+      hasActive = true;
+      continue;
+    }
+    if (isOldAnchorFileName(name)) {
+      oldFiles.push(name);
+      continue;
+    }
+    if (isUnrelatedPraxloopVariantName(name)) {
+      unrelatedFiles.push(name);
+    }
+  }
+
+  for (const name of unrelatedFiles.sort()) {
+    fs.unlinkSync(path.join(projectDir, name));
+    deleted.push(name);
+  }
+
+  const toArchive = [];
+  if (archiveActive && hasActive) {
+    toArchive.push('.praxloop.json');
+  }
+  for (const name of oldFiles.sort()) {
+    toArchive.push(name);
+  }
+
+  if (toArchive.length > 0) {
+    assertNotSymlink(path.join(projectDir, '.praxloop'));
+    assertNotSymlink(historyDir);
+    fs.mkdirSync(historyDir, { recursive: true });
+    const reserved = new Set();
+    for (const name of toArchive) {
+      const targetName = getNextArchivedConfigName(historyDir, reserved);
+      const srcPath = path.join(projectDir, name);
+      const destPath = path.join(historyDir, targetName);
+      assertNotSymlink(srcPath);
+      assertNotSymlink(destPath);
+      moveFileSafely(srcPath, destPath);
+      archived.push({ from: name, to: path.posix.join('.praxloop', 'confighistory', targetName) });
+    }
+  }
+
+  return { deleted, archived, historyDir };
+}
+
+export function ensureReferencesDir(projectDir) {
+  const praxloopDir = path.join(projectDir, '.praxloop');
+  const referencesDir = path.join(praxloopDir, 'references');
+  const readmePath = path.join(referencesDir, 'README.txt');
+
+  const praxloopStat = assertNotSymlink(praxloopDir);
+  if (praxloopStat && !praxloopStat.isDirectory()) {
+    throw new Error(`${praxloopDir} exists and is not a directory.`);
+  }
+  const refsStat = assertNotSymlink(referencesDir);
+  if (refsStat && !refsStat.isDirectory()) {
+    throw new Error(`${referencesDir} exists and is not a directory.`);
+  }
+  const readmeStat = assertNotSymlink(readmePath);
+
+  const dirExisted = Boolean(refsStat);
+  fs.mkdirSync(referencesDir, { recursive: true });
+  let createdReadme = false;
+  if (!readmeStat) {
+    fs.writeFileSync(readmePath, REFERENCES_README_TEXT, 'utf8');
+    createdReadme = true;
+  }
+  return {
+    referencesDir,
+    readmePath,
+    createdDir: !dirExisted,
+    createdReadme,
+  };
+}
+
+export function inspectPraxloopConfigHygiene(projectDir) {
+  const rootVariants = [];
+  const rootOldFiles = [];
+  let hasActiveAnchor = false;
+  let hasRulesMd = false;
+  let hasRulesJson = false;
+
+  if (fs.existsSync(projectDir)) {
+    for (const entry of fs.readdirSync(projectDir, { withFileTypes: true })) {
+      if (!entry.isFile() && !entry.isSymbolicLink()) continue;
+      if (entry.name === '.praxloop.json') hasActiveAnchor = true;
+      else if (entry.name === '.praxloop-rules.md') hasRulesMd = true;
+      else if (entry.name === '.praxloop-rules.json') hasRulesJson = true;
+      else if (isOldAnchorFileName(entry.name)) rootOldFiles.push(entry.name);
+      else if (isUnrelatedPraxloopVariantName(entry.name)) rootVariants.push(entry.name);
+    }
+  }
+
+  const historyDir = path.join(projectDir, '.praxloop', 'confighistory');
+  const historyFiles = fs.existsSync(historyDir)
+    ? fs
+        .readdirSync(historyDir, { withFileTypes: true })
+        .filter((e) => e.isFile())
+        .map((e) => e.name)
+        .sort()
+    : [];
+
+  const referencesDir = path.join(projectDir, '.praxloop', 'references');
+  const referencesReadme = path.join(referencesDir, 'README.txt');
+  const referencesExists = fs.existsSync(referencesDir);
+  const referencesReadmeExists = fs.existsSync(referencesReadme);
+  const referenceImageCount = referencesExists
+    ? fs
+        .readdirSync(referencesDir, { withFileTypes: true })
+        .filter((e) => e.isFile() && /\.(png|jpe?g|webp)$/i.test(e.name)).length
+    : 0;
+
+  const gitignorePath = path.join(projectDir, '.gitignore');
+  const gitignoreExists = fs.existsSync(gitignorePath);
+  const gitignoreLines = new Set(
+    gitignoreExists
+      ? fs
+          .readFileSync(gitignorePath, 'utf8')
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter((l) => l.length > 0 && !l.startsWith('#'))
+      : []
+  );
+  const missingGitignoreEntries = GITIGNORE_ENTRIES.filter((entry) => {
+    if (gitignoreLines.has(entry)) return false;
+    if (entry.endsWith('/') && gitignoreLines.has(entry.slice(0, -1))) return false;
+    return true;
+  });
+
+  return {
+    hasActiveAnchor,
+    hasRulesMd,
+    hasRulesJson,
+    rootVariants: rootVariants.sort(),
+    rootOldFiles: rootOldFiles.sort(),
+    historyDir,
+    historyDirExists: fs.existsSync(historyDir),
+    historyFiles,
+    referencesDir,
+    referencesExists,
+    referencesReadmeExists,
+    referenceImageCount,
+    gitignorePath,
+    gitignoreExists,
+    missingGitignoreEntries,
+  };
 }
 
 export function appendGitignoreEntries(projectDir, entries = GITIGNORE_ENTRIES) {
@@ -119,12 +478,19 @@ export function appendGitignoreEntries(projectDir, entries = GITIGNORE_ENTRIES) 
   return { path: gitignorePath, added, changed: true };
 }
 
-export function backupFile(filePath) {
+export function backupFile(filePath, { mode = 0o600 } = {}) {
   if (!fs.existsSync(filePath)) {
     return null;
   }
   const backupPath = `${filePath}.bak`;
+  assertNotSymlink(filePath);
+  assertNotSymlink(backupPath);
   fs.copyFileSync(filePath, backupPath);
+  try {
+    fs.chmodSync(backupPath, mode);
+  } catch {
+    // Best-effort on Windows
+  }
   return backupPath;
 }
 
@@ -132,7 +498,7 @@ export function mergeJsonMcpConfig(existingText, serverKey, entryObj) {
   const trimmed = typeof existingText === 'string' ? existingText.trim() : '';
   let root = {};
   if (trimmed.length > 0) {
-    const parsed = JSON.parse(trimmed);
+    const parsed = safeJsonParse(trimmed);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       throw new Error('Existing MCP config must be a JSON object.');
     }
@@ -328,7 +694,9 @@ export function detectInstalledClientTargets({
   const bins = detectCliBinaries(env, platform);
   const detected = new Set();
 
-  if (bins.claude) detected.add('claude-code');
+  if (bins.claude || fs.existsSync(path.join(homeDir, '.claude')) || fs.existsSync(path.join(projectDir, '.claude'))) {
+    detected.add('claude-code');
+  }
   if (bins.codex || fs.existsSync(path.join(homeDir, '.codex'))) detected.add('codex');
   if (bins.gemini || fs.existsSync(path.join(homeDir, '.gemini', 'settings.json'))) {
     detected.add('gemini');
@@ -365,4 +733,92 @@ export function applyClientConfigTarget(target) {
       : mergeJsonMcpConfig(existing, 'praxloop', target.entry);
   fs.writeFileSync(target.configPath, nextContent, 'utf8');
   return { configPath: target.configPath, backupPath };
+}
+
+export function parseSseJsonRpcResponse(text, expectedId) {
+  const blocks = text.split(/\r?\n\r?\n/);
+  const parsedMessages = [];
+  for (const block of blocks) {
+    const dataLines = [];
+    for (const line of block.split(/\r?\n/)) {
+      if (line.startsWith('data:')) {
+        dataLines.push(line.slice(5).trimStart());
+      }
+    }
+    if (dataLines.length === 0) continue;
+    const payload = dataLines.join('\n').trim();
+    if (!payload) continue;
+    try {
+      const obj = JSON.parse(payload);
+      if (obj && typeof obj === 'object') {
+        parsedMessages.push(obj);
+      }
+    } catch {
+      // Ignore non-JSON SSE frames
+    }
+  }
+  if (expectedId !== undefined) {
+    const matched = parsedMessages.find((m) => m.id === expectedId);
+    if (matched) return matched;
+  }
+  return parsedMessages[parsedMessages.length - 1] ?? null;
+}
+
+export async function callMcpJsonRpc(
+  endpoint,
+  rpcBody,
+  { fetchImpl = globalThis.fetch, timeoutMs = 5000 } = {}
+) {
+  const url = validateEndpointUrl(endpoint);
+  const res = await fetchImpl(url.toString(), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json, text/event-stream',
+    },
+    body: JSON.stringify(rpcBody),
+    redirect: 'error',
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  const text = await res.text();
+  if (!res.ok) {
+    throw new Error(`MCP endpoint returned HTTP ${res.status}`);
+  }
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
+  if (contentType.includes('text/event-stream')) {
+    const parsed = parseSseJsonRpcResponse(text, rpcBody.id);
+    if (!parsed) {
+      throw new Error('MCP SSE response did not contain a valid JSON-RPC payload.');
+    }
+    return parsed;
+  }
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return null;
+  }
+  return JSON.parse(trimmed);
+}
+
+export function extractLoopEnvelopeFromMcpResult(rpcResponse) {
+  if (!rpcResponse || typeof rpcResponse !== 'object') {
+    throw new Error('Empty MCP JSON-RPC response.');
+  }
+  if (rpcResponse.error) {
+    const msg = typeof rpcResponse.error.message === 'string' ? rpcResponse.error.message : 'MCP RPC error';
+    throw new Error(msg);
+  }
+  const result = rpcResponse.result;
+  if (!result || typeof result !== 'object') {
+    throw new Error('MCP JSON-RPC response is missing result.');
+  }
+  if (result.structuredContent && typeof result.structuredContent === 'object') {
+    return result.structuredContent;
+  }
+  if (Array.isArray(result.content)) {
+    const textItem = result.content.find((item) => item && item.type === 'text' && typeof item.text === 'string');
+    if (textItem) {
+      return JSON.parse(textItem.text);
+    }
+  }
+  throw new Error('MCP tool result contained neither structuredContent nor JSON text.');
 }

@@ -64,10 +64,13 @@ Checks that the server started, a real browser rendered the app, assertions pass
 {
   "rendered_non_blank": true,
   "fps_or_frame_metric": 60,
+  "target_fps": 60,
+  "p95_frame_ms": 14.8,
+  "max_frame_ms": 16.4,
   "input_flows_tested": ["move_and_collide", "score_and_restart"]
 }
 ```
-Checks non-blank rendering, positive frame rate, at least two real gameplay input flows, and zero console or renderer errors.
+Checks non-blank rendering, positive frame rate, at least two real gameplay input flows, and zero console or renderer errors. Optional `target_fps` (`1..1000`), `p95_frame_ms`, and `max_frame_ms` (`>= p95_frame_ms`) may be supplied top-level or inside `domain_proof`; if `p95_frame_ms > 1000 / target_fps`, Praxloop automatically files a `P1` frame-pacing regression bug and enters `BUG_FIX_LOOP`.
 
 ### `bot_automation`
 ```json
@@ -138,7 +141,7 @@ Praxloop automatically flags common shortcuts while staying out of the way of re
 
 ## Verification Requirements (`v2` Workflow)
 
-New projects started over MCP run on the standard `v2` workflow (`v1.1.0` - `v1.3.0`) and apply stricter verification gates (existing older `v1` projects continue running under their original rules):
+New projects started over MCP run on the standard `v2` workflow (`v1.1.0` - `v1.4.0`) and apply stricter verification gates (existing older `v1` projects continue running under their original rules):
 
 - **Build and test output:** On `local_coding_agent` and `cloud_sandbox` environments, `submit_milestone_build` requires non-empty `build_output` and `tests_output` (at least 5 characters each).
 - **Per-requirement checks (`req_checks`):** `submit_live_verification` requires one `{ req_code, passed, observed }` entry (with `observed` at least 10 characters and no duplicate codes) for every requirement linked to the active milestone, including in `chat_only` mode. `submit_final_audit` expects `req_checks` covering every requirement in the project.
@@ -154,7 +157,7 @@ Before `PHASE_3_FINAL_AUDIT`, `v2` projects in `game_2d`, `game_3d`, `web_saas`,
 
 | Project Type | Visual Review Checks (`submit_visual_review`) |
 | :--- | :--- |
-| `game_2d`, `game_3d` | Requires `rendered_real_output: true`, `frames_captured_count >= 3`, `timestamps_changed_count >= 2`, `pixel_diff_verified: true`, `distinct_color_or_element_check: true`, `fps_or_frame_metric > 0`, `game_graphics_defects_checked: true`, zero runtime/console errors, per-file `what_was_seen` observations, and all 7 integer `game_graphics_scores` (`1..10`: `lighting_and_shading`, `textures_and_materials`, `models_and_silhouettes`, `environment_and_depth`, `vfx_and_animation`, `ui_hud_integration`, `art_direction_consistency`). Any score `< 8` or any `critical`/`major` issue blocks `approved` before Round 3 (requiring `changes_requested` with concrete `improvement_instruction`s). In single-agent mode on Round 1, at least 2 concrete `issues` must be identified before `approved` is accepted. |
+| `game_2d`, `game_3d` | Requires `rendered_real_output: true`, `frames_captured_count >= 3`, `timestamps_changed_count >= 2`, `pixel_diff_verified: true`, `distinct_color_or_element_check: true`, `fps_or_frame_metric > 0`, `game_graphics_defects_checked: true`, zero runtime/console errors, per-file `what_was_seen` observations, and all 7 integer `game_graphics_scores` (`1..10`: `lighting_and_shading`, `textures_and_materials`, `models_and_silhouettes`, `environment_and_depth`, `vfx_and_animation`, `ui_hud_integration`, `art_direction_consistency`). Any score `< 8` or any `critical`/`major` issue blocks `approved` before Round 3 (requiring `changes_requested` with concrete `improvement_instruction`s). Optional `target_fps`, `p95_frame_ms`, and `max_frame_ms` metrics trigger an automatic `P1` frame-pacing regression bug into `BUG_FIX_LOOP` whenever `p95_frame_ms > 1000 / target_fps`. In single-agent mode on Round 1, at least 2 concrete `issues` must be identified before `approved` is accepted. |
 | `web_saas` | Requires `rendered_real_output: true`, `frames_captured_count >= 3`, `timestamps_changed_count >= 2`, `pixel_diff_verified: true`, `distinct_color_or_element_check: true`, `layout_overflow_checked: true`, `overflow_detected: false`, `broken_assets_count: 0`, zero console/runtime errors, and per-file `what_was_seen` observations. |
 | `mobile_desktop` | Requires live launch (`native_executable` or `browser`), `rendered_real_output: true`, `frames_captured_count >= 3`, `timestamps_changed_count >= 2`, `pixel_diff_verified: true`, `distinct_color_or_element_check: true`, zero runtime errors, and per-file `what_was_seen` observations. |
 | `bot_automation` | Requires `runtime_kind: "bot"`, `rendered_real_output: true`, zero runtime errors, and `bot_checks` (`commands_executed` with at least 1 executed command, `embed_or_message_formatting_checked: true`, `error_replies_checked: true`, and optional `latency_note`). Does not require 2D/3D `game_graphics_scores` or 3-frame pixel diffs. |
@@ -183,6 +186,6 @@ Select any of the **7 starter rule packs** during `submit_setup` (`user_rules_in
 
 ## Reference Images (`.praxloop/references/`), Before/After & Visual Anti-Cheat
 
-- **User Reference Images (`.praxloop/references/`):** Place up to 10 inspiration or art-direction reference images under `.praxloop/references/` in your workspace root and pass them via `reference_files` on `submit_visual_review`. Host and read-only reviewer CLIs compare live captures side-by-side against those references using original assets only.
+- **User Reference Images (`.praxloop/references/`):** Created automatically during `npx praxloop init`, `start_project`, and `submit_discovery` if absent (never deleting existing files). Place up to 10 `.png`, `.jpg`/`.jpeg`, or `.webp` inspiration or art-direction reference images under `.praxloop/references/` in your workspace root; `PHASE_2B_VISUAL_REVIEW` scans `.praxloop/references/` automatically and compares live captures side-by-side against `reference_files` (compute hashes with `npx praxloop hash`) using original assets only.
 - **Before/After Round Comparison (`previous_round_comparison`):** On Round 2+ (or Cycle 2+) non-displayless visual reviews, `submit_visual_review` requires `previous_round_comparison` (`compared_against`, `improved_items`, `regressed_areas`, and optional `reference_alignment_notes`). Any unresolved `regressed_areas` block `verdict: "approved"` before Round 3.
 - **Image Integrity & Read-Only Checks:** Non-displayless visual packs require `inspected_files` objects containing `{ path, size_bytes > 0, sha256 }` (64-char hex), at least **2 distinct `sha256` hashes** when `frames_captured_count >= 3`, and positive `pixel_diff_percent` (`> 0` and `<= 100`) or `changed_pixels_count > 0` whenever `pixel_diff_verified` is `true`. Read-only child CLI tasks must also submit `git_status_before` and `git_status_after` (or `not_a_git_repo: true`) to `submit_task_result` to prove zero unauthorized workspace edits outside `.praxloop/visual-review/` and `.praxloop/loop-evidences/`.

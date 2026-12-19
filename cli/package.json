@@ -1,7 +1,7 @@
 {
   "name": "praxloop",
-  "version": "0.1.0",
-  "description": "CLI helper for Praxloop MCP setup, live tracker links, project status, and local agent checks.",
+  "version": "0.2.0",
+  "description": "Zero-dependency CLI to configure Praxloop MCP, Claude Code Stop hooks, local prefs, diagnostics, visual hashing, and live status.",
   "type": "module",
   "bin": {
     "praxloop": "bin/praxloop.mjs"
