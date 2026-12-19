@@ -970,7 +970,7 @@ test('hash outputs normalized { path, label, size_bytes, sha256 } JSON and rejec
 
   const out = makeStreamCapture();
   const err = makeStreamCapture();
-  const code = await runCli(['hash', '.praxloop\\references\\shot1.png', '--dir', projectDir], {
+  const code = await runCli(['hash', path.join('.praxloop', 'references', 'shot1.png'), '--dir', projectDir], {
     stdout: out.stream,
     stderr: err.stream,
     cwd: projectDir,
