@@ -1333,7 +1333,11 @@ function makeFakeExecutable(binDir, name, scriptBody) {
     return { binPath: cmdPath, entryPath: jsPath };
   }
   const shPath = path.join(binDir, name);
-  fs.writeFileSync(shPath, `#!/usr/bin/env node\n${scriptBody}`, { mode: 0o755 });
+  fs.writeFileSync(
+    shPath,
+    `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(jsPath)} "$@"\n`,
+    { mode: 0o755 }
+  );
   return { binPath: shPath, entryPath: jsPath };
 }
 
