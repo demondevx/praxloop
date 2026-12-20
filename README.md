@@ -28,15 +28,26 @@ Praxloop is a free hosted MCP server at `https://praxloop.pro/mcp` with no API k
   </a>
 </p>
 
-### Video Walkthrough
+### Video Walkthroughs
 
-<p>
-  <a href="https://www.youtube.com/watch?v=ted1KPFi3h4">
-    <img src="https://img.youtube.com/vi/ted1KPFi3h4/maxresdefault.jpg" alt="Watch Praxloop walkthrough on YouTube: Infinite Loop, multi-CLI quota failover, and auto-resume" width="100%" />
-  </a>
-</p>
-
-Watch on YouTube: [Praxloop Walkthrough (Infinite Loop, Multi-CLI Failover, Auto-Resume & Live Tracker)](https://www.youtube.com/watch?v=ted1KPFi3h4)
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <a href="https://www.youtube.com/watch?v=r1L3QqOOeCY">
+        <img src="https://img.youtube.com/vi/r1L3QqOOeCY/maxresdefault.jpg" alt="Praxloop Introduction and Setup Walkthrough on YouTube" width="100%" />
+      </a>
+      <br />
+      <a href="https://www.youtube.com/watch?v=r1L3QqOOeCY"><strong>1. Praxloop Intro &amp; Setup Walkthrough</strong></a>
+    </td>
+    <td width="50%" align="center">
+      <a href="https://www.youtube.com/watch?v=ted1KPFi3h4">
+        <img src="https://img.youtube.com/vi/ted1KPFi3h4/maxresdefault.jpg" alt="Praxloop v1.5+ Update Walkthrough: Infinite Loop, Multi-CLI Failover, and Auto-Resume" width="100%" />
+      </a>
+      <br />
+      <a href="https://www.youtube.com/watch?v=ted1KPFi3h4"><strong>2. v1.5+ Update: Infinite Loop &amp; Quota Auto-Resume</strong></a>
+    </td>
+  </tr>
+</table>
 
 ---
 
@@ -264,7 +275,7 @@ flowchart LR
 - ChatGPT / OpenAI: [docs/chatgpt.md](docs/chatgpt.md) | [praxloop.pro/for/chatgpt](https://praxloop.pro/for/chatgpt)
 
 ### Reference & Policies
-- [Interactive Live Demo](https://praxloop.pro/demo) | [YouTube Walkthrough](https://www.youtube.com/watch?v=ted1KPFi3h4)
+- [Interactive Live Demo](https://praxloop.pro/demo) | [Intro Video](https://www.youtube.com/watch?v=r1L3QqOOeCY) | [v1.5+ Walkthrough Video](https://www.youtube.com/watch?v=ted1KPFi3h4)
 - [Report a Bug or Request a Feature](https://github.com/demondevx/praxloop/issues/new/choose)
 - [Commands Reference](commands.md) | [praxloop.pro/docs/commands](https://praxloop.pro/docs/commands)
 - [MCP Tools, Prompts, and Resources](docs/tools.md) | [praxloop.pro/docs](https://praxloop.pro/docs)
