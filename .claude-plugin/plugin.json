@@ -1,0 +1,20 @@
+{
+  "name": "praxloop",
+  "version": "1.6.0",
+  "description": "Free remote MCP server at https://praxloop.pro/mcp guiding coding agents through planning, live runtime verification, and bug-fix loops.",
+  "author": {
+    "name": "Praxloop",
+    "email": "support@praxloop.pro",
+    "url": "https://praxloop.pro"
+  },
+  "homepage": "https://praxloop.pro",
+  "repository": "https://github.com/demondevx/praxloop",
+  "license": "MIT",
+  "keywords": [
+    "praxloop",
+    "mcp",
+    "coding-agent",
+    "verification",
+    "workflow"
+  ]
+}

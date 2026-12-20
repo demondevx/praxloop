@@ -1,24 +1,25 @@
 # Commands Reference
 
-All terminal commands, child CLI prefixes, MCP slash commands, setup replies, and plain-English prompts for Praxloop (`v1.5.0`, CLI `0.3.0`).
+All terminal commands, child CLI prefixes, MCP slash commands, setup replies, and plain-English prompts for Praxloop (`v1.6.0`, CLI `0.4.0`).
 
-For client setup files and config snippets (Cursor, Antigravity, Claude Desktop, ChatGPT), see the [Quickstart in README.md](README.md#quickstart) or [praxloop.pro/docs](https://praxloop.pro/docs). For full tool schemas, see [docs/tools.md](docs/tools.md).
+For client setup files and config snippets (Cursor, VS Code, Antigravity, Codex, Gemini CLI, Claude Desktop, ChatGPT), see the [Quickstart in README.md](README.md#quickstart) or [praxloop.pro/docs](https://praxloop.pro/docs). For full tool schemas, see [docs/tools.md](docs/tools.md).
 
 ---
 
 ## 1. Terminal Commands
 
-### Praxloop CLI (`npx praxloop`, `0.3.0`)
+### Praxloop CLI (`npx praxloop`, `0.4.0`)
 
-Requires Node.js 22 or newer (zero dependencies). See [cli/README.md](cli/README.md) for all flags (`--agent`, `--agents`, `--auto-approve`, `--visual-review`, `--infinite-loop`, `--checkpoints`, `--retry-minutes`, `--keep-awake`, `--no-keep-awake`, `--no-wait-on-limit`, `--max-failures`, `--dry-run`, `--live`, `--client`, `--dir`, `--global`, `--hook`, `--global-hook`, `--clean-config`, `--archive-active`, `--yes`, `--no-exec`, `--no-open`, `--once`, `--poll`, `--interval`, `--json`).
+Requires Node.js 22 or newer (zero dependencies). See [cli/README.md](cli/README.md) for all flags (`--agent`, `--agents`, `--auto-approve`, `--visual-review`, `--infinite-loop`, `--checkpoints`, `--retry-minutes`, `--keep-awake`, `--no-keep-awake`, `--no-wait-on-limit`, `--max-failures`, `--dry-run`, `--plain`, `--live`, `--client`, `--dir`, `--global`, `--hook`, `--global-hook`, `--clean-config`, `--archive-active`, `--yes`, `--no-exec`, `--no-open`, `--once`, `--poll`, `--interval`, `--json`).
 
 ```bash
-# Run quota-resilient local supervisor with automatic multi-CLI failover and auto-resume after quota resets
+# Run quota-resilient local supervisor with live ANSI status box, multi-CLI failover, and auto-resume after quota resets
 npx praxloop run
 npx praxloop run --auto-approve
 npx praxloop run --agents claude,codex,gemini --auto-approve
 npx praxloop run --agent claude --infinite-loop=allow --visual-review=allow --checkpoints=none --auto-approve
 npx praxloop run --retry-minutes 20 --max-failures 3 --no-wait-on-limit
+npx praxloop run --plain
 npx praxloop run --dry-run --json
 
 # Detect installed clients, back up existing configs (.bak), clean stray configs, create .praxloop/references/, and add Praxloop
@@ -85,6 +86,23 @@ claude mcp list
 
 # Remove (re-run add above to refresh a cached tool list)
 claude mcp remove praxloop
+```
+
+Inside Claude Code, you can also install via the native plugin marketplace:
+
+```text
+/plugin marketplace add demondevx/praxloop
+/plugin install praxloop
+```
+
+### Antigravity & Codex CLI
+
+```bash
+# Install Praxloop directly in Antigravity from GitHub
+agy plugin install https://github.com/demondevx/praxloop
+
+# Add Praxloop in OpenAI Codex CLI
+codex mcp add praxloop --url https://praxloop.pro/mcp
 ```
 
 ---

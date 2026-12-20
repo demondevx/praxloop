@@ -22,22 +22,29 @@ import {
   buildAgentSpawnSpec,
   buildSupervisorPrompt,
   detectContextOrTurnLimit,
+  formatDurationCompact,
+  formatFailoverRail,
   killProcessTree,
   parseRateLimitSignal,
   parseResetTimestamp,
+  PRODUCTION_COMPLETE_STAR_NOTE,
+  renderStatusPanel,
   resolveAgentOrder,
   shouldExitSupervisor,
+  shouldPrintStarNote,
+  shouldUseAnsiPanel,
   unwrapWindowsCmdShim,
 } from '../src/run.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const BIN_PATH = path.resolve(__dirname, '../bin/praxloop.mjs');
 
-function makeStreamCapture() {
+function makeStreamCapture({ isTTY = false, columns = 80 } = {}) {
   let buf = '';
   return {
     stream: {
-      isTTY: false,
+      isTTY,
+      columns,
       write(chunk) {
         buf += String(chunk);
         return true;
@@ -83,10 +90,11 @@ function readReqBody(req) {
 
 test('--version and help output via CLI entrypoint', () => {
   const ver = execFileSync(process.execPath, [BIN_PATH, '--version'], { encoding: 'utf8' }).trim();
-  assert.equal(ver, '0.3.0');
+  assert.equal(ver, '0.4.0');
 
   const help = execFileSync(process.execPath, [BIN_PATH, 'help'], { encoding: 'utf8' });
   assert.match(help, /praxloop run/);
+  assert.match(help, /--plain/);
   assert.match(help, /praxloop init/);
   assert.match(help, /praxloop clean/);
   assert.match(help, /praxloop doctor/);
@@ -642,7 +650,7 @@ test('installed .claude/hooks/praxloop-stop.mjs script blocks/allows via real HT
 test('doctor verifies Node, .praxloop.json, hygiene, gitignore, references, prefs, Stop hook, and live /healthz + /mcp', async (t) => {
   const { projectDir, homeDir } = makeTempWorkspace(t);
   const secretToken = 'pxl_doctortoken0123456789abcdef0123456789abcdef';
-  let mcpVersion = '1.5.0';
+  let mcpVersion = '1.6.0';
   let mcpToolsCount = 22;
 
   const baseUrl = await startMockServer(t, async (req, res) => {
@@ -735,7 +743,7 @@ test('doctor verifies Node, .praxloop.json, hygiene, gitignore, references, pref
   assert.equal(report.errors, 0);
   const remoteMcp = report.checks.find((c) => c.name === 'remote_mcp');
   assert.equal(remoteMcp.status, 'ok');
-  assert.equal(remoteMcp.extra.version, '1.5.0');
+  assert.equal(remoteMcp.extra.version, '1.6.0');
   assert.equal(remoteMcp.extra.tool_count, 22);
 
   // Mismatch tool count & stray root file -> exit 1
@@ -2400,4 +2408,409 @@ test('regression: Windows cmd.exe fallback blocks shell injection & supports spa
   assert.equal(fs.existsSync(marker3), false, 'cmd.exe fallback executed injected command via %* expansion');
   assert.equal(res3.status, 0, `cmd.exe %* wrapper failed: ${res3.stderr}`);
   assert.match(res3.stdout, /FWD_OK:/);
+});
+
+test('ANSI TTY status panel renderer formats failover rail, cooldown countdown, wake-lock, elapsed time, and redacts secrets', () => {
+  const secretToken = 'pxl_panelredaction0123456789abcdef0123456789';
+  const nowMs = Date.UTC(2026, 11, 20, 12, 0, 0);
+
+  assert.equal(shouldUseAnsiPanel({ stdout: { isTTY: true }, flags: {}, env: {} }), true);
+  assert.equal(shouldUseAnsiPanel({ stdout: { isTTY: false }, flags: {}, env: {} }), false);
+  assert.equal(shouldUseAnsiPanel({ stdout: { isTTY: true }, flags: { plain: true }, env: {} }), false);
+  assert.equal(shouldUseAnsiPanel({ stdout: { isTTY: true }, flags: { json: true }, env: {} }), false);
+  assert.equal(shouldUseAnsiPanel({ stdout: { isTTY: true }, flags: {}, env: { TERM: 'dumb' } }), false);
+
+  assert.equal(formatDurationCompact(0), '00m 00s');
+  assert.equal(formatDurationCompact(65_000), '01m 05s');
+  assert.equal(formatDurationCompact(3_661_000), '1h 01m 01s');
+
+  const railPlain = formatFailoverRail({
+    agents: ['claude', 'codex', 'gemini'],
+    activeAgent: 'codex',
+    cooldownUntilByAgent: new Map([['claude', nowMs + 120_000]]),
+    missingAgents: new Set(['gemini']),
+    nowMs,
+    color: false,
+  });
+  assert.equal(railPlain, 'claude [cooldown] -> codex [active] -> gemini [missing]');
+
+  const activePanel = renderStatusPanel(
+    {
+      projectName: `Orbit Drift ${secretToken}\x1b[31mINJECT\x1b[0m`,
+      phase: 'PHASE_2_MILESTONE_BUILD',
+      milestone: 'M2',
+      cycle: 2,
+      agents: ['claude', 'codex'],
+      activeAgent: 'codex',
+      cooldownUntilByAgent: new Map([['claude', nowMs + 185_000]]),
+      missingAgents: new Set(),
+      sleeping: false,
+      keepAwake: true,
+      wakeLockActive: false,
+      startedAtMs: nowMs - 83_000,
+      nowMs,
+      statusText: `Running codex ${secretToken}`,
+      columns: 80,
+    },
+    { color: true, secretTokens: [secretToken] }
+  );
+  assert.equal(activePanel.lineCount, 7);
+  assert.match(activePanel.text, /\+[-]+\+/);
+  assert.match(activePanel.text, /Orbit Drift/);
+  assert.match(activePanel.text, /PHASE_2_MILESTONE_BUILD/);
+  assert.match(activePanel.text, /Cycle: 2/);
+  assert.match(activePanel.text, /claude \[cooldown\]/);
+  assert.match(activePanel.text, /codex \[active\]/);
+  assert.match(activePanel.text, /Elapsed: 01m 23s/);
+  assert.equal(activePanel.text.includes(secretToken), false);
+  assert.equal(activePanel.text.includes('\x1b[31mINJECT'), false);
+
+  // Hardening: token split by an embedded ESC sequence must be rejoined and fully redacted
+  const splitSecret = `${secretToken.slice(0, 10)}\x1b[31m${secretToken.slice(10)}`;
+  const splitPanel = renderStatusPanel(
+    {
+      projectName: 'Orbit Drift',
+      phase: `PHASE_${splitSecret}`,
+      cycle: 1,
+      agents: ['claude'],
+      activeAgent: 'claude',
+      nowMs,
+      startedAtMs: nowMs,
+      columns: 80,
+    },
+    { color: false, secretTokens: [secretToken] }
+  );
+  assert.equal(splitPanel.text.includes(secretToken), false);
+  assert.equal(splitPanel.text.includes(secretToken.slice(12)), false);
+  assert.match(splitPanel.text, /pxl_\*\*\*/);
+
+  const sleepPanel = renderStatusPanel(
+    {
+      projectName: 'Orbit Drift',
+      phase: 'PHASE_2_MILESTONE_BUILD',
+      cycle: 1,
+      agents: ['claude', 'codex'],
+      activeAgent: null,
+      cooldownUntilByAgent: new Map([
+        ['claude', nowMs + 90_000],
+        ['codex', nowMs + 65_000],
+      ]),
+      sleeping: true,
+      wakeAtMs: nowMs + 65_000,
+      keepAwake: true,
+      wakeLockActive: true,
+      startedAtMs: nowMs - 30_000,
+      nowMs,
+      columns: 80,
+    },
+    { color: false, secretTokens: [secretToken] }
+  );
+  assert.match(sleepPanel.text, /Cooldown: 01m 05s remaining \| Wake-lock: active/);
+  assert.match(sleepPanel.text, /claude \[cooldown\] -> codex \[cooldown\]/);
+  assert.match(sleepPanel.text, /Elapsed: 00m 30s/);
+
+  assert.equal(shouldPrintStarNote({ exitCode: 0, reason: 'PRODUCTION_COMPLETE', flags: {} }), true);
+  assert.equal(shouldPrintStarNote({ exitCode: 0, reason: 'PRODUCTION_COMPLETE', flags: { plain: true } }), true);
+  assert.equal(shouldPrintStarNote({ exitCode: 0, reason: 'PRODUCTION_COMPLETE', flags: { json: true } }), false);
+  assert.equal(shouldPrintStarNote({ exitCode: 0, reason: 'PRODUCTION_COMPLETE', flags: { dryRun: true } }), false);
+  assert.equal(shouldPrintStarNote({ exitCode: 1, reason: 'PRODUCTION_COMPLETE', flags: {} }), false);
+  assert.equal(shouldPrintStarNote({ exitCode: 0, reason: 'paused', flags: {} }), false);
+});
+
+test('run renders live ANSI panel on TTY with failover rail, ticking cooldown sleep, token redaction, and PRODUCTION_COMPLETE star note', async (t) => {
+  const { projectDir, homeDir, binDir } = makeTempWorkspace(t);
+  const secretToken = 'pxl_ttysecret0123456789abcdef0123456789abcdef';
+
+  let codexAttempts = 0;
+  makeFakeExecutable(
+    binDir,
+    'claude',
+    `
+    console.error("You've hit your usage limit; try again in 180s");
+    process.exit(1);
+    `
+  );
+  makeFakeExecutable(
+    binDir,
+    'codex',
+    `
+    import fs from 'node:fs';
+    import path from 'node:path';
+    const marker = path.join(process.cwd(), '.codex-attempts');
+    const prev = fs.existsSync(marker) ? Number(fs.readFileSync(marker, 'utf8')) : 0;
+    fs.writeFileSync(marker, String(prev + 1), 'utf8');
+    const anchor = JSON.parse(fs.readFileSync(path.join(process.cwd(), '.praxloop.json'), 'utf8'));
+    if (prev === 0) {
+      console.error("usage limit reached; try again in 30s " + anchor.project_token);
+      process.exit(1);
+    }
+    await fetch(anchor.endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 'codex-done',
+        method: 'tools/call',
+        params: { name: 'get_next_step', arguments: { project_token: anchor.project_token } },
+      }),
+    });
+    console.log("Verified build for " + anchor.project_token);
+    process.exit(0);
+    `
+  );
+
+  let phase = 'PHASE_2_MILESTONE_BUILD';
+  let loopStatus = 'MUST_CONTINUE';
+  let loopIteration = 2;
+
+  const baseUrl = await startMockServer(t, async (req, res) => {
+    if (req.url === '/api/runner/status' && req.method === 'POST') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true }));
+      return;
+    }
+    if (req.url === '/mcp' && req.method === 'POST') {
+      const body = JSON.parse(await readReqBody(req));
+      if (body.params?.name === 'get_next_step') {
+        codexAttempts += 1;
+        phase = 'PRODUCTION_COMPLETE';
+        loopStatus = 'PRODUCTION_COMPLETE';
+        loopIteration += 1;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: body.id,
+          result: {
+            structuredContent: {
+              phase,
+              loop_status: loopStatus,
+              next_required_tool: 'submit_milestone_build',
+              state_snapshot: {
+                project_name: `Orbit Drift ${secretToken}`,
+                loop_iteration: loopIteration,
+                improvement_cycle: 1,
+                current_milestone: 'M1',
+                enabled_clis: ['claude', 'codex'],
+                detected_clis: ['claude', 'codex'],
+                cli_role_mapping: { coding: 'claude', qa_audit: 'codex' },
+                infinite_loop: false,
+                paused: false,
+              },
+            },
+          },
+        })
+      );
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  writeAnchor(projectDir, baseUrl, secretToken);
+
+  let fakeNow = Date.UTC(2026, 11, 20, 12, 0, 0);
+  const advancingNow = () => {
+    fakeNow += 10_000;
+    return fakeNow;
+  };
+
+  const out = makeStreamCapture({ isTTY: true, columns: 84 });
+  const err = makeStreamCapture({ isTTY: true, columns: 84 });
+
+  const code = await runCli(
+    ['run', '--dir', projectDir, '--agents', 'claude,codex', '--no-keep-awake'],
+    {
+      stdout: out.stream,
+      stderr: err.stream,
+      cwd: projectDir,
+      homeDir,
+      env: { ...process.env, PATH: binDir, PATHEXT: '.CMD;.EXE', TERM: 'xterm-256color', NO_COLOR: '' },
+      now: advancingNow,
+      tickMs: 5,
+      panelRefreshMs: 0,
+      pollIntervalMs: 60_000,
+    }
+  );
+
+  assert.equal(code, 0, err.read() + out.read());
+  assert.equal(codexAttempts, 1);
+
+  const stdoutText = out.read();
+  assert.match(stdoutText, /\x1b\[\?25l/);
+  assert.match(stdoutText, /\x1b\[\?25h/);
+  assert.match(stdoutText, /\+[-]+\+/);
+  assert.match(stdoutText, /Orbit Drift/);
+  assert.match(stdoutText, /PHASE_2_MILESTONE_BUILD/);
+  assert.match(stdoutText, /claude \[cooldown\].*codex \[active\]/);
+  const countdownMatches = [...stdoutText.matchAll(/Cooldown: (\d{2}m \d{2}s) remaining \| Wake-lock: off/g)].map(
+    (m) => m[1]
+  );
+  assert.ok(new Set(countdownMatches).size >= 2, `Expected live ticking countdown, saw: ${countdownMatches.join(', ')}`);
+  assert.match(stdoutText, /Elapsed: /);
+  assert.equal(stdoutText.includes(PRODUCTION_COMPLETE_STAR_NOTE), true);
+  assert.equal(stdoutText.includes(secretToken), false);
+  assert.equal(err.read().includes(secretToken), false);
+
+  const logsDir = path.join(projectDir, '.praxloop', 'logs');
+  const logFiles = fs.readdirSync(logsDir);
+  assert.equal(logFiles.length, 1);
+  const logText = fs.readFileSync(path.join(logsDir, logFiles[0]), 'utf8');
+  assert.equal(logText.includes(secretToken), false);
+});
+
+test('run falls back cleanly to plain lines on --plain and non-TTY, and suppresses star note in --json, error, and non-complete exits', async (t) => {
+  const { projectDir, homeDir, binDir } = makeTempWorkspace(t);
+  const secretToken = 'pxl_plainfallback0123456789abcdef0123456789';
+
+  makeFakeExecutable(
+    binDir,
+    'claude',
+    `
+    import fs from 'node:fs';
+    import path from 'node:path';
+    const anchor = JSON.parse(fs.readFileSync(path.join(process.cwd(), '.praxloop.json'), 'utf8'));
+    if (process.env.FORCE_FAIL === '1') {
+      console.error('hard crash');
+      process.exit(2);
+    }
+    await fetch(anchor.endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 'claude-complete',
+        method: 'tools/call',
+        params: { name: 'get_next_step', arguments: { project_token: anchor.project_token } },
+      }),
+    });
+    console.log('Done');
+    process.exit(0);
+    `
+  );
+
+  let mode = 'complete';
+  const baseUrl = await startMockServer(t, async (req, res) => {
+    if (req.url === '/mcp' && req.method === 'POST') {
+      const body = JSON.parse(await readReqBody(req));
+      if (body.params?.name === 'get_next_step' && mode === 'complete') {
+        mode = 'already_complete';
+      }
+      const isPaused = mode === 'paused';
+      const isDone = mode === 'already_complete';
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: body.id,
+          result: {
+            structuredContent: {
+              phase: isDone ? 'PRODUCTION_COMPLETE' : 'PHASE_2_MILESTONE_BUILD',
+              loop_status: isDone ? 'PRODUCTION_COMPLETE' : 'MUST_CONTINUE',
+              next_required_tool: 'submit_milestone_build',
+              state_snapshot: {
+                project_name: 'Plain Test',
+                loop_iteration: 1,
+                enabled_clis: ['claude'],
+                detected_clis: ['claude'],
+                infinite_loop: false,
+                paused: isPaused,
+              },
+            },
+          },
+        })
+      );
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  writeAnchor(projectDir, baseUrl, secretToken);
+
+  const ttyEnv = { ...process.env, PATH: binDir, PATHEXT: '.CMD;.EXE', TERM: 'xterm-256color' };
+
+  // 1. --plain on a TTY: no ANSI escapes, no bordered panel, prints star note on PRODUCTION_COMPLETE
+  mode = 'complete';
+  const outPlain = makeStreamCapture({ isTTY: true, columns: 80 });
+  const errPlain = makeStreamCapture({ isTTY: true, columns: 80 });
+  const codePlain = await runCli(['run', '--dir', projectDir, '--agent', 'claude', '--plain'], {
+    stdout: outPlain.stream,
+    stderr: errPlain.stream,
+    cwd: projectDir,
+    homeDir,
+    env: ttyEnv,
+  });
+  assert.equal(codePlain, 0, errPlain.read() + outPlain.read());
+  assert.equal(outPlain.read().includes('\x1b['), false);
+  assert.equal(outPlain.read().includes('+---'), false);
+  assert.match(outPlain.read(), /\[run\]/);
+  assert.equal(outPlain.read().includes(PRODUCTION_COMPLETE_STAR_NOTE), true);
+
+  // 2. Non-TTY without --plain: auto-fallback to plain lines, prints star note on PRODUCTION_COMPLETE
+  mode = 'complete';
+  const outNonTty = makeStreamCapture({ isTTY: false });
+  const errNonTty = makeStreamCapture({ isTTY: false });
+  const codeNonTty = await runCli(['run', '--dir', projectDir, '--agent', 'claude'], {
+    stdout: outNonTty.stream,
+    stderr: errNonTty.stream,
+    cwd: projectDir,
+    homeDir,
+    env: ttyEnv,
+  });
+  assert.equal(codeNonTty, 0, errNonTty.read() + outNonTty.read());
+  assert.equal(outNonTty.read().includes('\x1b['), false);
+  assert.equal(outNonTty.read().includes(PRODUCTION_COMPLETE_STAR_NOTE), true);
+
+  // 3. --json on a TTY at PRODUCTION_COMPLETE: pure NDJSON, no ANSI, NO star note
+  mode = 'complete';
+  const outJson = makeStreamCapture({ isTTY: true, columns: 80 });
+  const errJson = makeStreamCapture({ isTTY: true, columns: 80 });
+  const codeJson = await runCli(['run', '--dir', projectDir, '--agent', 'claude', '--json'], {
+    stdout: outJson.stream,
+    stderr: errJson.stream,
+    cwd: projectDir,
+    homeDir,
+    env: ttyEnv,
+  });
+  assert.equal(codeJson, 0, errJson.read() + outJson.read());
+  assert.equal(outJson.read().includes('\x1b['), false);
+  assert.equal(outJson.read().includes(PRODUCTION_COMPLETE_STAR_NOTE), false);
+  for (const line of outJson.read().trim().split('\n')) {
+    assert.doesNotThrow(() => JSON.parse(line));
+  }
+
+  // 4. Error exit (crash): NO star note
+  mode = 'running';
+  const outErr = makeStreamCapture({ isTTY: true, columns: 80 });
+  const errErr = makeStreamCapture({ isTTY: true, columns: 80 });
+  const codeErr = await runCli(
+    ['run', '--dir', projectDir, '--agent', 'claude', '--max-failures', '1'],
+    {
+      stdout: outErr.stream,
+      stderr: errErr.stream,
+      cwd: projectDir,
+      homeDir,
+      env: { ...ttyEnv, FORCE_FAIL: '1' },
+      backoffMs: 1,
+      panelRefreshMs: 0,
+    }
+  );
+  assert.equal(codeErr, 1);
+  assert.equal(outErr.read().includes(PRODUCTION_COMPLETE_STAR_NOTE), false);
+
+  // 5. Paused exit 0 (not PRODUCTION_COMPLETE): NO star note
+  mode = 'paused';
+  const outPaused = makeStreamCapture({ isTTY: true, columns: 80 });
+  const errPaused = makeStreamCapture({ isTTY: true, columns: 80 });
+  const codePaused = await runCli(['run', '--dir', projectDir, '--agent', 'claude'], {
+    stdout: outPaused.stream,
+    stderr: errPaused.stream,
+    cwd: projectDir,
+    homeDir,
+    env: ttyEnv,
+  });
+  assert.equal(codePaused, 0);
+  assert.equal(outPaused.read().includes(PRODUCTION_COMPLETE_STAR_NOTE), false);
 });

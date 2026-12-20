@@ -42,13 +42,13 @@ import { extractServerStateFromEnvelope, runSupervisorCommand } from './run.mjs'
 export const MAX_LOCAL_EVIDENCE_BYTES = 25_000_000;
 export const MAX_HASH_FILES = 64;
 export const MAX_HASH_TOTAL_BYTES = 250_000_000;
-export const EXPECTED_MCP_SERVER_VERSION = '1.5.0';
+export const EXPECTED_MCP_SERVER_VERSION = '1.6.0';
 export const EXPECTED_MCP_TOOL_COUNT = 22;
 
 export function getPackageVersion() {
   const pkgPath = new URL('../package.json', import.meta.url);
   const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
-  return pkg.version || '0.3.0';
+  return pkg.version || '0.4.0';
 }
 
 export function renderHelpText() {
@@ -82,6 +82,7 @@ export function renderHelpText() {
     '  --no-wait-on-limit               Exit 1 immediately instead of waiting when all CLIs hit limits',
     '  --max-failures <n>               Max consecutive non-limit crashes before exit (1..20, default: 3)',
     '  --dry-run                        Print resolved config and spawn command without running',
+    '  --plain                          Disable live ANSI status box and print plain log lines',
     '  --dir <path>                     Target project directory (default: current directory)',
     '  --json                           Emit structured JSON events',
     '',
@@ -159,6 +160,7 @@ export function parseCliArgs(argv) {
     noExec: false,
     noOpen: false,
     json: false,
+    plain: false,
     once: false,
     poll: false,
     allowExternal: false,
@@ -203,6 +205,8 @@ export function parseCliArgs(argv) {
       flags.noOpen = true;
     } else if (arg === '--json') {
       flags.json = true;
+    } else if (arg === '--plain') {
+      flags.plain = true;
     } else if (arg === '--once') {
       flags.once = true;
     } else if (arg === '--poll') {
@@ -1497,6 +1501,7 @@ export async function runCli(argv, io = {}) {
       spawnSyncImpl: io.spawnSyncImpl,
       now: io.now,
       tickMs: io.tickMs,
+      panelRefreshMs: io.panelRefreshMs,
       pollIntervalMs: io.pollIntervalMs,
       backoffMs: io.backoffMs,
       zeroProgressBackoffsMs: io.zeroProgressBackoffsMs,

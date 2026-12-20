@@ -1,0 +1,18 @@
+{
+  "name": "praxloop",
+  "displayName": "Praxloop",
+  "version": "1.6.0",
+  "description": "Free remote MCP server that guides coding agents through planning, live runtime verification, and bug-fix loops with a live progress tracker.",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "Praxloop",
+    "url": "https://praxloop.pro"
+  },
+  "homepage": "https://praxloop.pro",
+  "repository": "https://github.com/demondevx/praxloop",
+  "suggestedPrompts": [
+    "Start a Praxloop project in this workspace and build through live verification",
+    "Read .praxloop.json and call get_next_step to resume this build",
+    "Audit this repository with Praxloop and fix any failing runtime checks"
+  ]
+}

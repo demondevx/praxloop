@@ -21,7 +21,8 @@ Quota-resilient local supervisor that reads `.praxloop.json`, loads your live `A
 
 - **Multi-CLI failover:** When 2 or more CLIs are configured (`claude`, `codex`, `cursor-agent`, `agy`, `gemini`) and one hits a usage/rate limit, immediately switches to the next available configured CLI without sleeping and updates the live cooldown/failover banner on `/p/:viewId`.
 - **Automatic cooldown wait & resume:** Sleeps only when all configured agents are on cooldown (unless `--no-wait-on-limit` is set). Parses reset timestamps across 4 formats (Unix epoch, ISO/UTC timestamps, relative spans, and clock times with timezone support) plus a 60-second safety buffer (or falls back to `--retry-minutes`), acquires an OS wake-lock when `--keep-awake` is active, polls Praxloop every 60 seconds so dashboard `Pause`, `Stop Infinite Loop`, `.praxloop/stop`, or `Ctrl+C` takes effect immediately, and resumes via `get_next_step`.
-- **Normal mode vs Infinite Loop:** Exits `0` cleanly in normal mode once the project reaches `PRODUCTION_COMPLETE` or a user-action phase (`AWAITING_USER_SETUP`, `AWAITING_BLUEPRINT_APPROVAL`, `AWAITING_USER_ACCEPTANCE`, `AWAITING_CREDENTIALS`, or `paused`). When `infinite_loop` is enabled, continues across cycles and quota resets until explicitly paused or stopped.
+- **Live ANSI terminal status box (`0.4.0`):** When `stdout.isTTY` is true and neither `--json` nor `--plain` is set, displays a compact bordered panel with project, phase, cycle, CLI failover rail (`claude [cooldown] -> codex [active]`), live ticking cooldown countdown with wake-lock indicator during sleep, and elapsed run time. Automatically falls back to plain lines on non-TTY pipes, `--plain`, or `--json`, and never leaks `project_token`.
+- **Normal mode vs Infinite Loop:** Exits `0` cleanly in normal mode once the project reaches `PRODUCTION_COMPLETE` or a user-action phase (`AWAITING_USER_SETUP`, `AWAITING_BLUEPRINT_APPROVAL`, `AWAITING_USER_ACCEPTANCE`, `AWAITING_CREDENTIALS`, or `paused`). When exiting `0` at `PRODUCTION_COMPLETE` outside `--json`, prints a single non-blocking GitHub star note. When `infinite_loop` is enabled, continues across cycles and quota resets until explicitly paused or stopped.
 - **Safety, logs & process control:** Spawns headless CLIs (`claude -p`, `codex exec`, `cursor-agent -p`, `agy -p`, `gemini -p`) with `shell: false`, blocks unsafe unattended publish/push commands (`git push`, `gh`, `npm publish`, `cargo publish`) where supported, streams redacted output to `.praxloop/logs/run-<timestamp>.log` (never printing or passing `project_token` in argv/stdout/logs), recovers from context-window/turn-cap exits, stops after `--max-failures` consecutive non-limit crashes or zero-progress spin exits, and terminates the full child process tree on exit or `Ctrl+C`.
 
 Options:
@@ -36,6 +37,7 @@ Options:
 - `--no-wait-on-limit`: Exit `1` immediately instead of waiting when all configured CLIs hit usage limits.
 - `--max-failures <n>`: Consecutive non-limit crashes or zero-progress spins before stopping (`1..20`, default `3`).
 - `--dry-run`: Print resolved config, overrides, and spawn command without executing a child CLI.
+- `--plain`: Disable the live ANSI terminal status box and emit plain log lines even on a TTY.
 - `--dir <path>`: Target project directory (defaults to current working directory).
 - `--json`: Emit structured JSON status events.
 
@@ -74,7 +76,7 @@ Options:
 
 ### `praxloop doctor`
 
-Verifies Node.js `>= 22`, `.praxloop.json` validity (masked token), single-file config hygiene and `.praxloop/confighistory/`, `.gitignore` entries, `.praxloop/references/` and `README.txt`, `~/.praxloop-prefs.json` schema, detected CLIs, Claude Code Stop hook status, `/healthz`, and live `/mcp` (`initialize` version `1.5.0` and `tools/list` count `22`).
+Verifies Node.js `>= 22`, `.praxloop.json` validity (masked token), single-file config hygiene and `.praxloop/confighistory/`, `.gitignore` entries, `.praxloop/references/` and `README.txt`, `~/.praxloop-prefs.json` schema, detected CLIs, Claude Code Stop hook status, `/healthz`, and live `/mcp` (`initialize` version `1.6.0` and `tools/list` count `22`).
 
 Options:
 - `--dir <path>`: Target project directory.

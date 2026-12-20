@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "praxloop": {
+      "type": "http",
+      "url": "https://praxloop.pro/mcp"
+    }
+  }
+}

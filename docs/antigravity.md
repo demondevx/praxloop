@@ -4,7 +4,17 @@ Connect Antigravity directly to `https://praxloop.pro/mcp` via `mcp_config.json`
 
 ---
 
-## Option 1: Direct URL Config (Recommended)
+## Option 1: Native GitHub Plugin Install
+
+Install Praxloop directly via the Antigravity CLI:
+
+```bash
+agy plugin install https://github.com/demondevx/praxloop
+```
+
+---
+
+## Option 2: Direct URL Config (Recommended)
 
 1. Open **Agent Manager** in Antigravity.
 2. Go to **MCP Servers** -> **Manage MCP Servers** -> **View raw config** (`mcp_config.json`).

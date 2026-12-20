@@ -2,6 +2,19 @@
 
 All notable updates to Praxloop are listed here.
 
+## [1.8.0] - 2026-12-20
+
+Documents MCP server `v1.6.0` (GitHub tag/release `v1.6.0` and Official MCP Registry `1.6.0`) and CLI `0.4.0`. Preserves the exact **22** MCP tools, **4** prompts, **5** resource templates, and **0** new database tables.
+
+### Added
+- **Live ANSI Terminal Status Box (`cli/` `0.4.0`):** Zero-dependency bordered terminal panel in `npx praxloop run` when `stdout.isTTY` is true and neither `--json` nor `--plain` is set. Displays project name, phase, cycle, CLI failover rail (`claude [cooldown] -> codex [active]`), live ticking cooldown countdown with wake-lock indicator during sleep, and elapsed run time. Automatically falls back to plain lines on non-TTY pipes, `--plain`, `TERM=dumb`, or `--json`, strips terminal control characters from dynamic text, and never prints `project_token` into ANSI output or `.praxloop/logs/`.
+- **Non-Blocking Completion Note (`cli/` `0.4.0`):** Prints a single polite GitHub star note only when `npx praxloop run` exits `0` at `PRODUCTION_COMPLETE` (never on errors, non-complete pauses, `--dry-run`, or `--json`).
+- **Native Free Plugin Manifests:** Added root `.mcp.json`, `mcp_config.json`, `.claude-plugin/marketplace.json`, `.claude-plugin/plugin.json`, `.antigravity-plugin/plugin.json`, and `.agents/plugins/marketplace.json` so users can install Praxloop directly via Claude Code (`/plugin marketplace add demondevx/praxloop` -> `/plugin install praxloop`), Antigravity (`agy plugin install https://github.com/demondevx/praxloop`), and Codex plugin catalogs.
+- **One-Click Install Links, Live Demo & Expanded Client Docs:** Added GitHub-safe one-click Cursor (`https://cursor.com/install-mcp?...`) and VS Code (`https://insiders.vscode.dev/redirect/mcp/install?...`) install links, linked the interactive read-only tracker preview at `https://praxloop.pro/demo`, and added dedicated setup guides for VS Code (`docs/vscode.md`), OpenAI Codex CLI (`docs/codex.md`), and Gemini CLI (`docs/gemini-cli.md`).
+
+### Changed
+- **Server & Registry Target (`1.6.0`):** Updated `server.json` and `praxloop doctor` expected MCP server version check to `1.6.0` (`22` tools).
+
 ## [1.7.0] - 2026-12-19
 
 Documents MCP server `v1.5.0` (GitHub tag/release `v1.5.0` and Official MCP Registry `1.5.0`) and CLI `0.3.0`. Preserves the exact **22** MCP tools, **4** prompts, **5** resource templates, and **0** new database tables.

@@ -19,6 +19,9 @@ export const DEFAULT_MAX_FAILURES = 3;
 export const RESET_SAFETY_BUFFER_MS = 60_000;
 export const COOLDOWN_POLL_INTERVAL_MS = 60_000;
 export const COOLDOWN_TICK_MS = 1_000;
+export const PANEL_REFRESH_MS = 1_000;
+export const PRODUCTION_COMPLETE_STAR_NOTE =
+  'Build verified. If Praxloop saved you time, a star on https://github.com/demondevx/praxloop helps other developers find it.';
 
 const NORMAL_MODE_STOP_PHASES = new Set([
   'PRODUCTION_COMPLETE',
@@ -87,6 +90,10 @@ export function extractServerStateFromEnvelope(envelope) {
       : {};
 
   return {
+    project_name: typeof snap.project_name === 'string' ? snap.project_name : null,
+    domain_pack: typeof snap.domain_pack === 'string' ? snap.domain_pack : null,
+    milestones_passed: typeof snap.milestones_passed === 'number' ? snap.milestones_passed : null,
+    milestones_total: typeof snap.milestones_total === 'number' ? snap.milestones_total : null,
     phase: typeof envelope?.phase === 'string' ? envelope.phase : null,
     loop_status: typeof envelope?.loop_status === 'string' ? envelope.loop_status : null,
     loop_iteration: typeof snap.loop_iteration === 'number' ? snap.loop_iteration : 0,
@@ -963,6 +970,301 @@ function hasStopSentinel(projectDir) {
   return fs.existsSync(path.join(projectDir, '.praxloop', 'stop'));
 }
 
+export function shouldUseAnsiPanel({ stdout, flags = {}, env = process.env } = {}) {
+  if (!stdout || stdout.isTTY !== true) return false;
+  if (flags.json || flags.plain) return false;
+  const term = typeof env?.TERM === 'string' ? env.TERM.toLowerCase() : '';
+  if (term === 'dumb') return false;
+  return true;
+}
+
+export function formatDurationCompact(ms) {
+  const safeMs = Number.isFinite(ms) && ms > 0 ? ms : 0;
+  const totalSec = Math.floor(safeMs / 1000);
+  const hours = Math.floor(totalSec / 3600);
+  const minutes = Math.floor((totalSec % 3600) / 60);
+  const seconds = totalSec % 60;
+  const pad = (n) => String(n).padStart(2, '0');
+  if (hours > 0) {
+    return `${hours}h ${pad(minutes)}m ${pad(seconds)}s`;
+  }
+  return `${pad(minutes)}m ${pad(seconds)}s`;
+}
+
+function sanitizePanelText(value, secretTokens = []) {
+  // Strip CSI/OSC terminal escapes and C0/C1 control characters FIRST so tokens
+  // split by embedded ESC sequences are rejoined before secret redaction runs.
+  const stripped = String(value ?? '')
+    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/[\u0000-\u001f\u007f-\u009f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return redactSecrets(stripped, secretTokens);
+}
+
+function truncatePanelText(text, maxLen) {
+  if (maxLen <= 0) return '';
+  if (text.length <= maxLen) return text;
+  if (maxLen <= 3) return text.slice(0, maxLen);
+  return `${text.slice(0, maxLen - 3)}...`;
+}
+
+function stripAnsiSgr(str) {
+  return String(str ?? '').replace(/\x1b\[[0-9;]*m/g, '');
+}
+
+function padStyledLine(styled, width) {
+  const visible = stripAnsiSgr(styled).length;
+  if (visible >= width) return styled;
+  return styled + ' '.repeat(width - visible);
+}
+
+export function formatFailoverRail({
+  agents = [],
+  activeAgent = null,
+  cooldownUntilByAgent = new Map(),
+  missingAgents = new Set(),
+  nowMs = Date.now(),
+  color = false,
+  secretTokens = [],
+} = {}) {
+  const list = Array.isArray(agents) && agents.length > 0 ? agents : [];
+  if (list.length === 0) return 'none';
+
+  const parts = list.map((cli) => {
+    const safeCli = sanitizePanelText(cli, secretTokens);
+    const cooldownUntil =
+      cooldownUntilByAgent instanceof Map
+        ? cooldownUntilByAgent.get(cli) ?? 0
+        : cooldownUntilByAgent?.[cli] ?? 0;
+    const isMissing =
+      missingAgents instanceof Set
+        ? missingAgents.has(cli)
+        : Array.isArray(missingAgents)
+          ? missingAgents.includes(cli)
+          : false;
+
+    let status = 'ready';
+    if (isMissing) status = 'missing';
+    else if (cooldownUntil > nowMs) status = 'cooldown';
+    else if (activeAgent && activeAgent === cli) status = 'active';
+
+    const label = `${safeCli} [${status}]`;
+    if (!color) return label;
+    if (status === 'active') return `\x1b[32m${label}\x1b[0m`;
+    if (status === 'cooldown') return `\x1b[33m${label}\x1b[0m`;
+    if (status === 'missing') return `\x1b[31m${label}\x1b[0m`;
+    return `\x1b[2m${label}\x1b[0m`;
+  });
+
+  return parts.join(' -> ');
+}
+
+export function renderStatusPanel(state = {}, { color = true, secretTokens = [] } = {}) {
+  const cols =
+    Number.isFinite(state.columns) && state.columns >= 44
+      ? Math.min(Math.floor(state.columns), 96)
+      : 76;
+  const innerWidth = Math.max(40, cols - 4);
+  const nowMs = Number.isFinite(state.nowMs) ? state.nowMs : Date.now();
+  const clean = (v) => sanitizePanelText(v, secretTokens);
+
+  const projectName = clean(state.projectName || state.viewId || 'project');
+  const phase = clean(state.phase || 'UNKNOWN');
+  const cycleNum =
+    Number.isFinite(state.cycle) && state.cycle > 0
+      ? state.cycle
+      : Number.isFinite(state.loopIteration) && state.loopIteration > 0
+        ? state.loopIteration
+        : 1;
+  const milestonePart = state.milestone ? ` (${clean(state.milestone)})` : '';
+  const elapsedMs = Number.isFinite(state.elapsedMs)
+    ? state.elapsedMs
+    : Number.isFinite(state.startedAtMs)
+      ? Math.max(0, nowMs - state.startedAtMs)
+      : 0;
+  const elapsed = formatDurationCompact(elapsedMs);
+
+  const plainRail = formatFailoverRail({
+    agents: state.agents,
+    activeAgent: state.activeAgent,
+    cooldownUntilByAgent: state.cooldownUntilByAgent,
+    missingAgents: state.missingAgents,
+    nowMs,
+    color: false,
+    secretTokens,
+  });
+  const styledRail =
+    plainRail.length <= innerWidth - 6
+      ? formatFailoverRail({
+          agents: state.agents,
+          activeAgent: state.activeAgent,
+          cooldownUntilByAgent: state.cooldownUntilByAgent,
+          missingAgents: state.missingAgents,
+          nowMs,
+          color,
+          secretTokens,
+        })
+      : truncatePanelText(plainRail, innerWidth - 6);
+
+  let cooldownLine;
+  if (state.sleeping && Number.isFinite(state.wakeAtMs)) {
+    const remaining = Math.max(0, state.wakeAtMs - nowMs);
+    const wakeLabel = state.keepAwake
+      ? state.wakeLockActive
+        ? 'active'
+        : 'unavailable'
+      : 'off';
+    const raw = `Cooldown: ${formatDurationCompact(remaining)} remaining | Wake-lock: ${wakeLabel}`;
+    const trimmed = truncatePanelText(raw, innerWidth);
+    cooldownLine = color ? `\x1b[33m${trimmed}\x1b[0m` : trimmed;
+  } else {
+    let soonestAgent = null;
+    let soonestUntil = Infinity;
+    const entries =
+      state.cooldownUntilByAgent instanceof Map
+        ? state.cooldownUntilByAgent.entries()
+        : Object.entries(state.cooldownUntilByAgent || {});
+    for (const [cli, until] of entries) {
+      if (Number.isFinite(until) && until > nowMs && until < soonestUntil) {
+        soonestUntil = until;
+        soonestAgent = cli;
+      }
+    }
+    const wakeLabel = state.keepAwake ? 'standby' : 'off';
+    const cooldownText = soonestAgent
+      ? `${clean(soonestAgent)} resets in ${formatDurationCompact(soonestUntil - nowMs)}`
+      : 'none';
+    const raw = `Cooldown: ${cooldownText} | Wake-lock: ${wakeLabel}`;
+    const trimmed = truncatePanelText(raw, innerWidth);
+    cooldownLine = soonestAgent && color ? `\x1b[33m${trimmed}\x1b[0m` : trimmed;
+  }
+
+  const statusLabel = clean(
+    state.statusText ||
+      (state.sleeping
+        ? 'Waiting for quota reset'
+        : state.activeAgent
+          ? `Running ${state.activeAgent}`
+          : 'Ready')
+  );
+
+  const line1 = truncatePanelText(`Praxloop | ${projectName}`, innerWidth);
+  const line2 = truncatePanelText(`Phase: ${phase}${milestonePart} | Cycle: ${cycleNum}`, innerWidth);
+  const line3 = `CLIs: ${styledRail}`;
+  const line4 = cooldownLine;
+  const line5 = truncatePanelText(`Status: ${statusLabel} | Elapsed: ${elapsed}`, innerWidth);
+
+  const border = `+${'-'.repeat(innerWidth + 2)}+`;
+  const dim = (s) => (color ? `\x1b[2m${s}\x1b[0m` : s);
+  const bold = (s) => (color ? `\x1b[1m${s}\x1b[0m` : s);
+
+  const rows = [
+    dim(border),
+    `${dim('|')} ${bold(padStyledLine(line1, innerWidth))} ${dim('|')}`,
+    `${dim('|')} ${padStyledLine(line2, innerWidth)} ${dim('|')}`,
+    `${dim('|')} ${padStyledLine(line3, innerWidth)} ${dim('|')}`,
+    `${dim('|')} ${padStyledLine(line4, innerWidth)} ${dim('|')}`,
+    `${dim('|')} ${padStyledLine(line5, innerWidth)} ${dim('|')}`,
+    dim(border),
+  ];
+
+  const text = redactSecrets(`${rows.join('\n')}\n`, secretTokens);
+  return {
+    text,
+    lineCount: rows.length,
+  };
+}
+
+export function createAnsiStatusPanel({
+  stdout,
+  getState,
+  now = () => Date.now(),
+  env = process.env,
+  secretTokens = [],
+  refreshMs = PANEL_REFRESH_MS,
+} = {}) {
+  const color = !env?.NO_COLOR;
+  let renderedLines = 0;
+  let started = false;
+  let closed = false;
+  let timer = null;
+
+  const erase = () => {
+    if (renderedLines > 0) {
+      stdout.write(`\r\x1b[${renderedLines}A\x1b[0J`);
+      renderedLines = 0;
+    }
+  };
+
+  const draw = () => {
+    const panel = renderStatusPanel(
+      { ...getState(), nowMs: now(), columns: stdout.columns || 76 },
+      { color, secretTokens }
+    );
+    stdout.write(panel.text);
+    renderedLines = panel.lineCount;
+  };
+
+  return {
+    start() {
+      if (started || closed) return;
+      started = true;
+      stdout.write('\x1b[?25l');
+      draw();
+      if (Number.isFinite(refreshMs) && refreshMs > 0) {
+        timer = setInterval(() => {
+          if (closed) return;
+          erase();
+          draw();
+        }, refreshMs);
+        timer.unref?.();
+      }
+    },
+    refresh() {
+      if (!started || closed) return;
+      erase();
+      draw();
+    },
+    writeAbove(text, stream = stdout) {
+      const safe = redactSecrets(String(text ?? ''), secretTokens);
+      if (!safe) return;
+      if (!started || closed) {
+        stream.write(safe);
+        return;
+      }
+      erase();
+      stream.write(safe.endsWith('\n') ? safe : `${safe}\n`);
+      draw();
+    },
+    finish() {
+      if (closed) return;
+      closed = true;
+      if (timer) {
+        clearInterval(timer);
+        timer = null;
+      }
+      if (started) {
+        erase();
+        draw();
+        stdout.write('\x1b[?25h');
+      }
+    },
+    get closed() {
+      return closed;
+    },
+    get renderedLines() {
+      return renderedLines;
+    },
+  };
+}
+
+export function shouldPrintStarNote({ exitCode, reason, flags = {} } = {}) {
+  return exitCode === 0 && reason === 'PRODUCTION_COMPLETE' && !flags.json && !flags.dryRun;
+}
+
 async function applyRunOverrides({ anchor, flags, serverState, detectedBins, fetchImpl }) {
   const requestedClis =
     Array.isArray(flags.agents) && flags.agents.length > 0
@@ -1077,6 +1379,7 @@ export async function runSupervisorCommand({
   spawnSyncImpl = spawnSync,
   now = () => Date.now(),
   tickMs = COOLDOWN_TICK_MS,
+  panelRefreshMs = PANEL_REFRESH_MS,
   pollIntervalMs = COOLDOWN_POLL_INTERVAL_MS,
   backoffMs = 1_000,
   zeroProgressBackoffsMs = [2_000, 5_000],
@@ -1110,8 +1413,19 @@ export async function runSupervisorCommand({
   const maxFailures = flags.maxFailures ?? DEFAULT_MAX_FAILURES;
   const keepAwake = flags.keepAwake !== false;
   const noWaitOnLimit = Boolean(flags.noWaitOnLimit);
+  const startedAtMs = now();
+  const useAnsiPanel = shouldUseAnsiPanel({ stdout, flags, env });
 
   let logHandle = null;
+  let panelView = null;
+  const writeStderrSafe = (text) => {
+    const safe = redactSecrets(text, [secretToken]);
+    if (panelView && !panelView.closed) {
+      panelView.writeAbove(safe, stderr);
+    } else {
+      stderr.write(safe);
+    }
+  };
   const emitEvent = (type, message, extra = {}) => {
     const safeMsg = redactSecrets(message, [secretToken]);
     if (logHandle?.stream && !logHandle.stream.destroyed) {
@@ -1124,6 +1438,8 @@ export async function runSupervisorCommand({
           [secretToken]
         ) + '\n'
       );
+    } else if (panelView && !panelView.closed) {
+      panelView.writeAbove(`[run] ${safeMsg}\n`, stdout);
     } else {
       stdout.write(`[run] ${safeMsg}\n`);
     }
@@ -1186,6 +1502,9 @@ export async function runSupervisorCommand({
   const initialExit = shouldExitSupervisor(envelope, { stopFileExists: hasStopSentinel(projectDir) });
   if (initialExit.exit) {
     emitEvent(initialExit.reason, initialExit.message, { phase: serverState.phase });
+    if (shouldPrintStarNote({ exitCode: initialExit.code, reason: initialExit.reason, flags })) {
+      stdout.write(`${PRODUCTION_COMPLETE_STAR_NOTE}\n`);
+    }
     return initialExit.code;
   }
 
@@ -1287,6 +1606,43 @@ export async function runSupervisorCommand({
   let consecutiveFailures = 0;
   let consecutiveZeroProgress = 0;
   let cooldownReported = false;
+  let activeAgent = null;
+  let sleeping = false;
+  let sleepWakeAtMs = null;
+  let statusText = 'Starting supervisor';
+  let finalExitCode = 0;
+  let finalExitReason = null;
+
+  if (useAnsiPanel) {
+    panelView = createAnsiStatusPanel({
+      stdout,
+      env,
+      now,
+      secretTokens: [secretToken],
+      refreshMs: panelRefreshMs,
+      getState: () => ({
+        projectName: serverState.project_name || anchor.view_id || path.basename(projectDir),
+        viewId: anchor.view_id,
+        phase: serverState.phase,
+        milestone: serverState.current_milestone,
+        cycle:
+          serverState.improvement_cycle ??
+          (serverState.loop_iteration > 0 ? serverState.loop_iteration : 1),
+        loopIteration: serverState.loop_iteration,
+        agents: agentOrder,
+        activeAgent,
+        cooldownUntilByAgent,
+        missingAgents: locallyMissingAgents,
+        sleeping,
+        wakeAtMs: sleepWakeAtMs,
+        keepAwake,
+        wakeLockActive: Boolean(activeWakeLock?.active),
+        startedAtMs,
+        statusText,
+      }),
+    });
+    panelView.start();
+  }
 
   emitEvent(
     'started',
@@ -1301,8 +1657,12 @@ export async function runSupervisorCommand({
           await reportRunnerCooldown(anchor, { active: false }, { fetchImpl });
           cooldownReported = false;
         }
+        activeAgent = null;
+        statusText = 'Stopped via .praxloop/stop';
         emitEvent('stopped', 'Stopped cleanly via .praxloop/stop sentinel.');
-        return 0;
+        finalExitCode = 0;
+        finalExitReason = 'stop_sentinel';
+        break;
       }
 
       const nowMs = now();
@@ -1335,19 +1695,27 @@ export async function runSupervisorCommand({
 
       const availableConfigured = agentOrder.filter((c) => !locallyMissingAgents.has(c));
       if (availableConfigured.length === 0) {
-        stderr.write('Error: All configured CLI agents are missing locally.\n');
-        return 1;
+        activeAgent = null;
+        statusText = 'No configured CLIs installed';
+        writeStderrSafe('Error: All configured CLI agents are missing locally.\n');
+        finalExitCode = 1;
+        finalExitReason = 'missing_agents';
+        break;
       }
 
       // All locally available configured agents are on cooldown -> sleep or exit if --no-wait-on-limit
       if (!chosenAgent) {
         if (noWaitOnLimit) {
+          activeAgent = null;
+          statusText = 'Rate limited (--no-wait-on-limit)';
           emitEvent(
             'rate_limit_exit',
             'All configured CLI agents hit usage limits and --no-wait-on-limit is set; exiting.',
             { code: 1 }
           );
-          return 1;
+          finalExitCode = 1;
+          finalExitReason = 'rate_limit_exit';
+          break;
         }
 
         const wakeAtMs = Math.min(
@@ -1368,21 +1736,32 @@ export async function runSupervisorCommand({
         );
         cooldownReported = true;
 
+        if (keepAwake) {
+          activeWakeLock = acquireWakeLock({ platform, spawnImpl });
+        }
+
+        activeAgent = null;
+        sleeping = true;
+        sleepWakeAtMs = wakeAtMs;
+        statusText = 'Waiting for quota reset';
+
         emitEvent(
           'cooldown_sleep',
           `All configured agents on cooldown (${sleepAgent}). Sleeping until ${resetAtIso} (keep_awake=${keepAwake}).`,
           { agent: sleepAgent, reset_at: resetAtIso, keep_awake: keepAwake }
         );
-
-        if (keepAwake) {
-          activeWakeLock = acquireWakeLock({ platform, spawnImpl });
-        }
+        panelView?.refresh();
 
         let lastPollMs = now();
         let stopRequestedDuringSleep = false;
+        let sleepExitCode = 0;
+        let sleepExitReason = null;
         while (!shuttingDown && now() < wakeAtMs) {
+          panelView?.refresh();
           if (hasStopSentinel(projectDir)) {
             stopRequestedDuringSleep = true;
+            sleepExitCode = 0;
+            sleepExitReason = 'stop_sentinel';
             emitEvent('stopped', 'Stopped cleanly via .praxloop/stop sentinel during cooldown sleep.');
             break;
           }
@@ -1390,11 +1769,14 @@ export async function runSupervisorCommand({
             lastPollMs = now();
             try {
               const polled = await fetchLiveEnvelope(anchor.endpoint, secretToken, { fetchImpl });
+              serverState = extractServerStateFromEnvelope(polled);
               const exitCheck = shouldExitSupervisor(polled, {
                 stopFileExists: hasStopSentinel(projectDir),
               });
               if (exitCheck.exit) {
                 stopRequestedDuringSleep = true;
+                sleepExitCode = exitCheck.code;
+                sleepExitReason = exitCheck.reason;
                 emitEvent(exitCheck.reason, exitCheck.message);
                 break;
               }
@@ -1411,12 +1793,17 @@ export async function runSupervisorCommand({
           activeWakeLock.release();
           activeWakeLock = null;
         }
+        sleeping = false;
+        sleepWakeAtMs = null;
 
         await reportRunnerCooldown(anchor, { active: false }, { fetchImpl });
         cooldownReported = false;
 
         if (shuttingDown || stopRequestedDuringSleep) {
-          return 0;
+          statusText = sleepExitReason ? `Exited (${sleepExitReason})` : 'Stopped';
+          finalExitCode = stopRequestedDuringSleep ? sleepExitCode : 0;
+          finalExitReason = stopRequestedDuringSleep ? sleepExitReason : 'shutdown';
+          break;
         }
 
         for (const [agent, untilMs] of cooldownUntilByAgent.entries()) {
@@ -1430,12 +1817,20 @@ export async function runSupervisorCommand({
             stopFileExists: hasStopSentinel(projectDir),
           });
           if (postWakeExit.exit) {
+            statusText =
+              postWakeExit.reason === 'PRODUCTION_COMPLETE'
+                ? 'Build verified (PRODUCTION_COMPLETE)'
+                : `Exited (${postWakeExit.reason})`;
             emitEvent(postWakeExit.reason, postWakeExit.message);
-            return postWakeExit.code;
+            finalExitCode = postWakeExit.code;
+            finalExitReason = postWakeExit.reason;
+            break;
           }
         } catch {
           // Proceed and let spawned CLI re-sync via get_next_step
         }
+        statusText = 'Resuming after cooldown';
+        panelView?.refresh();
         continue;
       }
 
@@ -1450,11 +1845,17 @@ export async function runSupervisorCommand({
         platform,
       });
 
+      activeAgent = chosenAgent;
+      sleeping = false;
+      sleepWakeAtMs = null;
+      statusText = `Running ${chosenAgent}`;
+
       emitEvent(
         'spawn',
         `Spawning ${chosenAgent} (phase=${prevPhase}, iteration=${prevIteration}, auto_approve=${autoApprove}).`,
         { agent: chosenAgent, phase: prevPhase, loop_iteration: prevIteration }
       );
+      panelView?.refresh();
 
       let childStdout = '';
       let childStderr = '';
@@ -1481,13 +1882,15 @@ export async function runSupervisorCommand({
             if (outBuf.length > 65_536) outBuf = outBuf.slice(-65_536);
             if (!logHandle.stream.destroyed) logHandle.stream.write(text);
             if (flags.json) stderr.write(text);
+            else if (panelView && !panelView.closed) panelView.writeAbove(text, stdout);
             else stdout.write(text);
           });
           const stderrRedactor = createStreamRedactor(secretToken, (text) => {
             errBuf += text;
             if (errBuf.length > 65_536) errBuf = errBuf.slice(-65_536);
             if (!logHandle.stream.destroyed) logHandle.stream.write(text);
-            stderr.write(text);
+            if (panelView && !panelView.closed) panelView.writeAbove(text, stderr);
+            else stderr.write(text);
           });
           child.stdout?.on('data', (chunk) => {
             stdoutRedactor.push(chunk);
@@ -1534,16 +1937,22 @@ export async function runSupervisorCommand({
         exitCode = 1;
       }
 
+      activeAgent = null;
+
       if (shuttingDown) {
         if (cooldownReported) {
           await reportRunnerCooldown(anchor, { active: false }, { fetchImpl });
           cooldownReported = false;
         }
-        return 0;
+        statusText = 'Stopped';
+        finalExitCode = 0;
+        finalExitReason = 'shutdown';
+        break;
       }
 
       if (spawnErrCode === 'ENOENT') {
         locallyMissingAgents.add(chosenAgent);
+        statusText = `${chosenAgent} missing; failing over`;
         emitEvent(
           'agent_missing',
           `CLI "${chosenAgent}" failed to spawn (ENOENT); failing over to next agent.`
@@ -1578,8 +1987,14 @@ export async function runSupervisorCommand({
           await reportRunnerCooldown(anchor, { active: false }, { fetchImpl });
           cooldownReported = false;
         }
+        statusText =
+          exitCheck.reason === 'PRODUCTION_COMPLETE'
+            ? 'Build verified (PRODUCTION_COMPLETE)'
+            : `Exited (${exitCheck.reason})`;
         emitEvent(exitCheck.reason, exitCheck.message, { phase: serverState.phase });
-        return exitCheck.code;
+        finalExitCode = exitCheck.code;
+        finalExitReason = exitCheck.reason;
+        break;
       }
 
       // 2. Check rate limit signal (with false-positive guard on long exit-0 outputs)
@@ -1602,6 +2017,7 @@ export async function runSupervisorCommand({
         );
 
         if (nextFailover) {
+          statusText = `Failover ${chosenAgent} -> ${nextFailover}`;
           emitEvent(
             'failover',
             `${chosenAgent} hit usage limit (${rateLimit.reason || 'rate limit'}); failing over immediately to ${nextFailover} (cooldown until ${resetInfo.resetAtIso}).`,
@@ -1624,12 +2040,14 @@ export async function runSupervisorCommand({
           );
           cooldownReported = true;
         } else {
+          statusText = `${chosenAgent} on cooldown`;
           emitEvent(
             'rate_limited',
             `${chosenAgent} hit usage limit (${rateLimit.reason || 'rate limit'}); cooldown until ${resetInfo.resetAtIso}.`,
             { agent: chosenAgent, reset_at: resetInfo.resetAtIso }
           );
         }
+        panelView?.refresh();
         continue;
       }
 
@@ -1640,6 +2058,7 @@ export async function runSupervisorCommand({
         stderr: childStderr,
       });
       if (ctxLimit.isContextOrTurnLimit) {
+        statusText = `Respawning ${chosenAgent} (context limit)`;
         emitEvent(
           'context_reset',
           `${chosenAgent} hit context/turn limit (${ctxLimit.matchedLine}); respawning fresh session via get_next_step.`,
@@ -1651,16 +2070,19 @@ export async function runSupervisorCommand({
       // 4. Non-limit crash handling (3-crash stop)
       if (exitCode !== 0) {
         consecutiveFailures += 1;
+        statusText = `Crash ${consecutiveFailures}/${maxFailures} (${chosenAgent})`;
         emitEvent(
           'crash',
           `${chosenAgent} exited with code ${exitCode} (${consecutiveFailures}/${maxFailures} consecutive failures).`,
           { agent: chosenAgent, exit_code: exitCode, consecutive_failures: consecutiveFailures }
         );
         if (consecutiveFailures >= maxFailures) {
-          stderr.write(
+          writeStderrSafe(
             `Error: Stopping after ${consecutiveFailures} consecutive non-limit CLI failures.\n`
           );
-          return 1;
+          finalExitCode = 1;
+          finalExitReason = 'max_failures';
+          break;
         }
         await sleepTick(backoffMs, controller.signal);
         continue;
@@ -1669,16 +2091,19 @@ export async function runSupervisorCommand({
       // 5. Exit 0 while MUST_CONTINUE: if no progress was made, guard against spin loops
       if (!madeProgress) {
         consecutiveZeroProgress += 1;
+        statusText = `Zero-progress ${consecutiveZeroProgress}/${maxFailures} (${chosenAgent})`;
         emitEvent(
           'zero_progress',
           `${chosenAgent} exited 0 without advancing phase or loop_iteration (${consecutiveZeroProgress}/${maxFailures}).`,
           { agent: chosenAgent, consecutive_zero_progress: consecutiveZeroProgress }
         );
         if (consecutiveZeroProgress >= maxFailures) {
-          stderr.write(
+          writeStderrSafe(
             `Error: Stopping after ${consecutiveZeroProgress} consecutive zero-progress exit-0 runs.\n`
           );
-          return 1;
+          finalExitCode = 1;
+          finalExitReason = 'zero_progress';
+          break;
         }
         const waitMs =
           zeroProgressBackoffsMs[Math.min(consecutiveZeroProgress - 1, zeroProgressBackoffsMs.length - 1)] ??
@@ -1686,8 +2111,6 @@ export async function runSupervisorCommand({
         await sleepTick(waitMs, controller.signal);
       }
     }
-
-    return 0;
   } finally {
     process.removeListener('SIGINT', onSigInt);
     process.removeListener('SIGTERM', onSigTerm);
@@ -1700,8 +2123,16 @@ export async function runSupervisorCommand({
       activeWakeLock.release();
       activeWakeLock = null;
     }
+    if (panelView) {
+      panelView.finish();
+    }
     if (logHandle?.stream && !logHandle.stream.destroyed) {
       await new Promise((resolve) => logHandle.stream.end(resolve));
     }
   }
+
+  if (shouldPrintStarNote({ exitCode: finalExitCode, reason: finalExitReason, flags })) {
+    stdout.write(`${PRODUCTION_COMPLETE_STAR_NOTE}\n`);
+  }
+  return finalExitCode;
 }

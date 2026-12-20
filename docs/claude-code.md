@@ -38,7 +38,18 @@ claude mcp list
 
 ---
 
-## Option 2: `.mcp.json` Project Config
+## Option 2: Native Claude Code Plugin Marketplace
+
+Inside Claude Code, add this repository as a marketplace and install the `praxloop` plugin:
+
+```text
+/plugin marketplace add demondevx/praxloop
+/plugin install praxloop
+```
+
+---
+
+## Option 3: `.mcp.json` Project Config
 
 Create `.mcp.json` in your repository root:
 

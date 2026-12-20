@@ -16,6 +16,8 @@ Keep your coding agent planning, building, testing, and fixing until the product
 
 Praxloop is a free hosted MCP server at `https://praxloop.pro/mcp` with no API key or signup required. Your client supplies the model and editor, while Praxloop manages the plan, verifies builds and real runtime tests, tracks bugs until they are fixed, and gives you a live progress page in your browser.
 
+[**Try Live Demo**](https://praxloop.pro/demo) | [**Install in Cursor**](https://cursor.com/install-mcp?name=praxloop&config=eyJ1cmwiOiJodHRwczovL3ByYXhsb29wLnByby9tY3AifQ%3D%3D) | [**Install in VS Code**](https://insiders.vscode.dev/redirect/mcp/install?name=praxloop&config=%7B%22type%22%3A%22http%22%2C%22url%22%3A%22https%3A%2F%2Fpraxloop.pro%2Fmcp%22%7D)
+
 <p>
   <a href="https://praxloop.pro">
     <img src="assets/preview.png" alt="Praxloop web portal preview" width="100%" />
@@ -39,9 +41,9 @@ npx praxloop run --auto-approve
 npx praxloop status --live
 ```
 
-The CLI (`0.3.0`) detects installed coding clients (`claude-code`, `claude-desktop`, `cursor`, `antigravity`, `codex`, `gemini`), creates a `.bak` backup before editing any existing config file, preserves your other MCP servers, cleans stray `.praxloop*.json` variants and archives `.praxloop-old*.json` files into `.praxloop/confighistory/`, creates `.praxloop/references/`, and appends `.praxloop.json`, `.praxloop-old*.json`, and `.praxloop/` to `.gitignore`. Passing `--hook` (or `--global-hook`) installs a zero-dependency Claude Code `Stop` hook so active builds keep running across turns.
+The CLI (`0.4.0`) detects installed coding clients (`claude-code`, `claude-desktop`, `cursor`, `antigravity`, `codex`, `gemini`), creates a `.bak` backup before editing any existing config file, preserves your other MCP servers, cleans stray `.praxloop*.json` variants and archives `.praxloop-old*.json` files into `.praxloop/confighistory/`, creates `.praxloop/references/`, and appends `.praxloop.json`, `.praxloop-old*.json`, and `.praxloop/` to `.gitignore`. Passing `--hook` (or `--global-hook`) installs a zero-dependency Claude Code `Stop` hook so active builds keep running across turns.
 
-Use `npx praxloop run` as a quota-resilient local supervisor for both normal builds and Infinite Loop projects. It reads `.praxloop.json`, picks up your saved `AWAITING_USER_SETUP` settings (`enabled_clis`, `cli_role_mapping`, `infinite_loop`, `visual_review`, `checkpoints_mode`, custom rules, and rule packs), fails over immediately across configured CLIs when a plan hits a usage limit, sleeps with an OS wake-lock (`--keep-awake`) until the parsed reset time (+ 60s buffer) while polling Praxloop every 60s so dashboard `Pause` or `.praxloop/stop` takes effect right away, and resumes from the exact phase and milestone automatically. Use `npx praxloop status --live` to inspect live phase, cycle, flags, and cooldown status without writing mutable state into `.praxloop.json` or printing `project_token`. Other commands include `npx praxloop doctor`, `npx praxloop prefs`, `npx praxloop tail`, `npx praxloop hash`, `npx praxloop clean`, `npx praxloop open`, `npx praxloop status`, and `npx praxloop check`. See [cli/README.md](cli/README.md) for all flags.
+Use `npx praxloop run` as a quota-resilient local supervisor for both normal builds and Infinite Loop projects. On interactive TTY terminals, CLI `0.4.0` renders a zero-dependency live ANSI status box showing your project, phase, cycle, CLI failover rail (`claude [cooldown] -> codex [active]`), live ticking cooldown countdown with wake-lock indicator during sleep, and elapsed run time (falling back cleanly to plain lines on non-TTY pipes, `--plain`, or `--json`, and never printing `project_token`). It reads `.praxloop.json`, picks up your saved `AWAITING_USER_SETUP` settings (`enabled_clis`, `cli_role_mapping`, `infinite_loop`, `visual_review`, `checkpoints_mode`, custom rules, and rule packs), fails over immediately across configured CLIs when a plan hits a usage limit, sleeps with an OS wake-lock (`--keep-awake`) until the parsed reset time (+ 60s buffer) while polling Praxloop every 60s so dashboard `Pause` or `.praxloop/stop` takes effect right away, and resumes from the exact phase and milestone automatically. Use `npx praxloop status --live` to inspect live phase, cycle, flags, and cooldown status without writing mutable state into `.praxloop.json` or printing `project_token`. Other commands include `npx praxloop doctor`, `npx praxloop prefs`, `npx praxloop tail`, `npx praxloop hash`, `npx praxloop clean`, `npx praxloop open`, `npx praxloop status`, and `npx praxloop check`. See [cli/README.md](cli/README.md) for all flags.
 
 ### Claude Code
 
@@ -49,9 +51,18 @@ Use `npx praxloop run` as a quota-resilient local supervisor for both normal bui
 claude mcp add --transport http --scope user praxloop https://praxloop.pro/mcp
 ```
 
+Or install directly via Claude Code's native plugin marketplace inside Claude Code:
+
+```text
+/plugin marketplace add demondevx/praxloop
+/plugin install praxloop
+```
+
 ### Cursor
 
-Create `.cursor/mcp.json` in your repository root (or `~/.cursor/mcp.json` globally):
+One-click install: [**Install in Cursor**](https://cursor.com/install-mcp?name=praxloop&config=eyJ1cmwiOiJodHRwczovL3ByYXhsb29wLnByby9tY3AifQ%3D%3D)
+
+Or create `.cursor/mcp.json` in your repository root (or `~/.cursor/mcp.json` globally):
 
 ```json
 {
@@ -63,9 +74,32 @@ Create `.cursor/mcp.json` in your repository root (or `~/.cursor/mcp.json` globa
 }
 ```
 
+### VS Code
+
+One-click install: [**Install in VS Code**](https://insiders.vscode.dev/redirect/mcp/install?name=praxloop&config=%7B%22type%22%3A%22http%22%2C%22url%22%3A%22https%3A%2F%2Fpraxloop.pro%2Fmcp%22%7D)
+
+Or create `.vscode/mcp.json` in your repository root:
+
+```json
+{
+  "servers": {
+    "praxloop": {
+      "type": "http",
+      "url": "https://praxloop.pro/mcp"
+    }
+  }
+}
+```
+
 ### Antigravity
 
-Add to `mcp_config.json` and click **Refresh** in the MCP Servers panel:
+Install directly from GitHub via the Antigravity CLI:
+
+```bash
+agy plugin install https://github.com/demondevx/praxloop
+```
+
+Or add to `mcp_config.json` and click **Refresh** in the MCP Servers panel:
 
 ```json
 {
@@ -159,7 +193,9 @@ flowchart LR
 - **Mid-Loop Control (`control_project`):** Adjust an active project at any point (directly or via natural-language `praxloop_resume` instructions) to pause, continue, start a follow-up cycle on the same `view_id` (`action: "new_cycle"` with optional `goal_update` and `rescan`), re-run setup (`action: "reset_setup"` with optional `rerun_prep: true`), update rules or model routing, change checkpoints, reset a task lease, configure CLIs, enable `plan_review`, `visual_review`, `infinite_loop`, `reasoning`, `skills`, `research`, or `prep` (`action: "use"`), or skip any of the 9 optional features (`skills`, `research`, `prep`, `plan_review`, `visual_review`, `infinite_loop`, `uat`, `multi_cli`, `reasoning`). Live verification, bug-fix loops, and final audit cannot be skipped.
 - **Optional Final Sign-Off (`AWAITING_USER_ACCEPTANCE`):** When UAT checkpoints are enabled (`uat` or `blueprint_and_uat`) and `infinite_loop` is off, passing the final audit pauses for `approve_final_delivery` so you can accept the build or request changes that reopen the bug-fix loop.
 
-### Reliability, Owner Controls & Visual Benchmarks (v1.3.0 - v1.5.0)
+### Reliability, Owner Controls & Visual Benchmarks (v1.3.0 - v1.6.0)
+
+- **Live Terminal Status Box, Native Plugin Manifests & Interactive Demo (v1.6.0):** `npx praxloop run` (`0.4.0`) adds a zero-dependency live ANSI terminal status box on TTYs with project/phase/cycle, CLI failover rail, ticking cooldown countdown, wake-lock indicator, and elapsed run time (with automatic `--plain` / non-TTY / `--json` fallback and full token redaction). This repository now also ships native free plugin manifests (`.mcp.json`, `mcp_config.json`, `.claude-plugin/marketplace.json`, `.claude-plugin/plugin.json`, `.antigravity-plugin/plugin.json`, `.agents/plugins/marketplace.json`), one-click Cursor and VS Code install links, and an interactive read-only tracker preview at [https://praxloop.pro/demo](https://praxloop.pro/demo).
 
 - **Quota-Resilient Local Supervisor & Live Cooldown Banner (v1.5.0):** `npx praxloop run` runs headless CLIs (`claude -p`, `codex exec`, `cursor-agent -p`, `agy -p`, `gemini -p`) with automatic multi-CLI failover on usage limits, 4-format reset timestamp parsing (+ 60s safety buffer), interruptible cooldown sleep with OS wake-lock and 60s server polling, context-window and turn-cap recovery, 3-crash protection, unsafe unattended command blocking (`git push`, `gh`, `npm publish`, `cargo publish`), and clean child process tree termination. Live cooldown and failover status renders in real time on `/p/:viewId` and dispatches silent Discord/Slack webhook cards (without `@user` pings), automatically clearing as soon as normal MCP activity resumes. Inspect live settings anytime with `npx praxloop status --live`.
 - **Security & Trust Center (v1.5.0):** Review Praxloop's data boundaries, token protection, encryption, and audit disclosures at [https://praxloop.pro/security](https://praxloop.pro/security) (`/.well-known/security.txt`).
@@ -201,11 +237,15 @@ flowchart LR
 ### Client Setup Guides
 - Claude Code: [docs/claude-code.md](docs/claude-code.md) | [praxloop.pro/for/claude-code](https://praxloop.pro/for/claude-code)
 - Cursor: [docs/cursor.md](docs/cursor.md) | [praxloop.pro/for/cursor](https://praxloop.pro/for/cursor)
+- VS Code: [docs/vscode.md](docs/vscode.md) | [praxloop.pro/for/vscode](https://praxloop.pro/for/vscode)
 - Antigravity: [docs/antigravity.md](docs/antigravity.md) | [praxloop.pro/for/antigravity](https://praxloop.pro/for/antigravity)
+- Codex CLI: [docs/codex.md](docs/codex.md)
+- Gemini CLI: [docs/gemini-cli.md](docs/gemini-cli.md)
 - Claude Desktop: [docs/claude-desktop.md](docs/claude-desktop.md) | [praxloop.pro/for/claude-desktop](https://praxloop.pro/for/claude-desktop)
 - ChatGPT / OpenAI: [docs/chatgpt.md](docs/chatgpt.md) | [praxloop.pro/for/chatgpt](https://praxloop.pro/for/chatgpt)
 
 ### Reference & Policies
+- [Interactive Live Demo](https://praxloop.pro/demo)
 - [Commands Reference](commands.md) | [praxloop.pro/docs/commands](https://praxloop.pro/docs/commands)
 - [MCP Tools, Prompts, and Resources](docs/tools.md) | [praxloop.pro/docs](https://praxloop.pro/docs)
 - [Project Types and Runtime Checks](docs/domain-packs.md)
