@@ -28,6 +28,16 @@ Praxloop is a free hosted MCP server at `https://praxloop.pro/mcp` with no API k
   </a>
 </p>
 
+### Video Walkthrough
+
+<p>
+  <a href="https://www.youtube.com/watch?v=ted1KPFi3h4">
+    <img src="https://img.youtube.com/vi/ted1KPFi3h4/maxresdefault.jpg" alt="Watch Praxloop walkthrough on YouTube: Infinite Loop, multi-CLI quota failover, and auto-resume" width="100%" />
+  </a>
+</p>
+
+Watch on YouTube: [Praxloop Walkthrough (Infinite Loop, Multi-CLI Failover, Auto-Resume & Live Tracker)](https://www.youtube.com/watch?v=ted1KPFi3h4)
+
 ---
 
 ## Quickstart
@@ -254,7 +264,8 @@ flowchart LR
 - ChatGPT / OpenAI: [docs/chatgpt.md](docs/chatgpt.md) | [praxloop.pro/for/chatgpt](https://praxloop.pro/for/chatgpt)
 
 ### Reference & Policies
-- [Interactive Live Demo](https://praxloop.pro/demo)
+- [Interactive Live Demo](https://praxloop.pro/demo) | [YouTube Walkthrough](https://www.youtube.com/watch?v=ted1KPFi3h4)
+- [Report a Bug or Request a Feature](https://github.com/demondevx/praxloop/issues/new/choose)
 - [Commands Reference](commands.md) | [praxloop.pro/docs/commands](https://praxloop.pro/docs/commands)
 - [MCP Tools, Prompts, and Resources](docs/tools.md) | [praxloop.pro/docs](https://praxloop.pro/docs)
 - [Project Types and Runtime Checks](docs/domain-packs.md)

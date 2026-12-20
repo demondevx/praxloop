@@ -26,7 +26,10 @@ body:
       label: Area
       options:
         - New MCP client setup guide
-        - Project type checks
+        - Praxloop CLI (npx praxloop init / run)
+        - Infinite Loop / multi-CLI quota failover
+        - Project type checks & starter rule packs
+        - Visual Review & live verification
         - Live progress tracker / dashboard
         - MCP tools or prompts
         - Documentation

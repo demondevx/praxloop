@@ -1,5 +1,5 @@
 name: Bug report
-description: Report an issue with Praxloop MCP, the web portal, or a setup guide.
+description: Report an issue with Praxloop MCP, the local CLI (npx praxloop), the web portal, or a setup guide.
 title: "[Bug]: "
 labels:
   - bug
@@ -14,17 +14,46 @@ body:
     id: client
     attributes:
       label: Client used
-      description: Which MCP client were you using when this happened?
+      description: Which MCP client or CLI were you using when this happened?
       options:
         - Claude Code
-        - Claude Desktop
         - Cursor
+        - VS Code
         - Antigravity
+        - Claude Desktop
+        - Codex CLI
+        - Gemini CLI
         - ChatGPT / OpenAI
+        - Praxloop CLI (npx praxloop)
         - Web portal (praxloop.pro)
         - Other MCP client
     validations:
       required: true
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Area affected
+      description: Which part of Praxloop did this occur in?
+      options:
+        - MCP server / build-test-fix loop
+        - Praxloop CLI (npx praxloop init / run / doctor)
+        - Infinite Loop / quota failover & auto-resume
+        - Visual Review / starter rule packs
+        - Live progress tracker / dashboard
+        - One-click install / plugin manifest / docs
+        - Other
+    validations:
+      required: false
+
+  - type: input
+    id: cli_version
+    attributes:
+      label: CLI version (optional)
+      description: Output of `npx praxloop --version` if using the CLI.
+      placeholder: "0.4.0"
+    validations:
+      required: false
 
   - type: dropdown
     id: project_type

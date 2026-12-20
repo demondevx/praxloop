@@ -1,8 +1,14 @@
 blank_issues_enabled: false
 contact_links:
+  - name: Interactive Live Demo
+    url: https://praxloop.pro/demo
+    about: Inspect a completed Praxloop build tracker with all 5 tabs, Visual Review hashes, and cooldown preview.
   - name: Praxloop Documentation
     url: https://praxloop.pro/docs
     about: Read the MCP tool reference, project types, runtime test examples, and resume guide.
+  - name: Security & Trust Center
+    url: https://praxloop.pro/security
+    about: Review credential boundaries, private-by-default trackers, token rotation, and responsible disclosure.
   - name: System Status
     url: https://praxloop.pro/status
     about: Check live operational status for the Praxloop MCP endpoint and web portal.
