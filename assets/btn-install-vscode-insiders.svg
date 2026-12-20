@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="202" height="32" viewBox="0 0 202 32" role="img" aria-label="Install in VS Code Insiders">
+  <defs>
+    <linearGradient id="vsci-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#24bfa5"/>
+      <stop offset="50%" stop-color="#16825d"/>
+      <stop offset="100%" stop-color="#0d5b42"/>
+    </linearGradient>
+    <linearGradient id="vsci-border" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#5eead4" stop-opacity="0.65"/>
+      <stop offset="100%" stop-color="#094230"/>
+    </linearGradient>
+  </defs>
+  <rect x="0.5" y="0.5" width="201" height="31" rx="6" fill="url(#vsci-bg)" stroke="url(#vsci-border)"/>
+  <g transform="translate(12, 8)">
+    <path d="M12.2,0.5 L15.5,2.1 C15.8,2.2 16,2.6 16,3 L16,13 C16,13.4 15.8,13.8 15.5,13.9 L12.2,15.5 C11.9,15.6 11.5,15.6 11.2,15.3 L5.1,9.7 L2.4,11.8 C2.1,12 1.7,12 1.5,11.7 L0.6,10.9 C0.3,10.6 0.3,10.2 0.6,9.9 L3.1,8 L0.6,6.1 C0.3,5.8 0.3,5.4 0.6,5.1 L1.5,4.3 C1.7,4 2.1,4 2.4,4.2 L5.1,6.3 L11.2,0.7 C11.5,0.4 11.9,0.4 12.2,0.5 Z M11.8,4.6 L7.5,8 L11.8,11.4 L11.8,4.6 Z" fill="#ffffff"/>
+  </g>
+  <text x="36" y="20.2" fill="#ffffff" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="600" letter-spacing="0.1">Install in VS Code Insiders</text>
+</svg>

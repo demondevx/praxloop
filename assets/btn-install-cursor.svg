@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="142" height="32" viewBox="0 0 142 32" role="img" aria-label="Install in Cursor">
+  <defs>
+    <linearGradient id="cursor-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#26262e"/>
+      <stop offset="55%" stop-color="#17171c"/>
+      <stop offset="100%" stop-color="#0d0d10"/>
+    </linearGradient>
+    <linearGradient id="cursor-border" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#52525b"/>
+      <stop offset="100%" stop-color="#27272a"/>
+    </linearGradient>
+    <linearGradient id="cursor-top" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#d4d4d8"/>
+    </linearGradient>
+  </defs>
+  <rect x="0.5" y="0.5" width="141" height="31" rx="6" fill="url(#cursor-bg)" stroke="url(#cursor-border)"/>
+  <g transform="translate(12, 7.5)">
+    <polygon points="8.5,0 16,4.3 8.5,8.6 1,4.3" fill="url(#cursor-top)"/>
+    <polygon points="1,4.3 8.5,8.6 8.5,17 1,12.7" fill="#a1a1aa"/>
+    <polygon points="16,4.3 16,12.7 8.5,17 8.5,8.6" fill="#52525b"/>
+    <polygon points="8.5,8.6 14.5,5.1 8.5,15.2" fill="#ffffff" fill-opacity="0.72"/>
+  </g>
+  <text x="36" y="20.2" fill="#fafafa" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="600" letter-spacing="0.1">Install in Cursor</text>
+</svg>

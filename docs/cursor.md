@@ -6,7 +6,9 @@ Connect Cursor to `https://praxloop.pro/mcp` using `.cursor/mcp.json` (per proje
 
 ## Option 1: One-Click Install
 
-[**Install in Cursor**](https://cursor.com/install-mcp?name=praxloop&config=eyJ1cmwiOiJodHRwczovL3ByYXhsb29wLnByby9tY3AifQ%3D%3D)
+<p>
+  <a href="https://cursor.com/install-mcp?name=praxloop&config=eyJ1cmwiOiJodHRwczovL3ByYXhsb29wLnByby9tY3AifQ%3D%3D"><img src="../assets/btn-install-cursor.svg" alt="Install in Cursor" height="32" /></a>
+</p>
 
 Direct desktop deeplink URI: `cursor://anysphere.cursor-deeplink/mcp/install?name=praxloop&config=eyJ1cmwiOiJodHRwczovL3ByYXhsb29wLnByby9tY3AifQ%3D%3D`
 
@@ -28,7 +30,7 @@ Create `.cursor/mcp.json` in your repository root (or `~/.cursor/mcp.json` for a
 
 ---
 
-## Option 2: Cursor Settings UI
+## Option 3: Cursor Settings UI
 
 1. Open **Cursor Settings** (`Ctrl+Shift+J` on Windows/Linux, `Cmd+Shift+J` on macOS).
 2. Go to **Tools & MCP**.

@@ -6,8 +6,10 @@ Connect VS Code (GitHub Copilot Agent mode) directly to `https://praxloop.pro/mc
 
 ## Option 1: One-Click Install
 
-- [Install in VS Code](https://insiders.vscode.dev/redirect/mcp/install?name=praxloop&config=%7B%22type%22%3A%22http%22%2C%22url%22%3A%22https%3A%2F%2Fpraxloop.pro%2Fmcp%22%7D)
-- [Install in VS Code Insiders](https://insiders.vscode.dev/redirect/mcp/install?name=praxloop&config=%7B%22type%22%3A%22http%22%2C%22url%22%3A%22https%3A%2F%2Fpraxloop.pro%2Fmcp%22%7D&quality=insiders)
+<p>
+  <a href="https://insiders.vscode.dev/redirect/mcp/install?name=praxloop&config=%7B%22type%22%3A%22http%22%2C%22url%22%3A%22https%3A%2F%2Fpraxloop.pro%2Fmcp%22%7D"><img src="../assets/btn-install-vscode.svg" alt="Install in VS Code" height="32" /></a>
+  <a href="https://insiders.vscode.dev/redirect/mcp/install?name=praxloop&config=%7B%22type%22%3A%22http%22%2C%22url%22%3A%22https%3A%2F%2Fpraxloop.pro%2Fmcp%22%7D&quality=insiders"><img src="../assets/btn-install-vscode-insiders.svg" alt="Install in VS Code Insiders" height="32" /></a>
+</p>
 
 VS Code opens an install confirmation prompt showing the remote HTTP endpoint `https://praxloop.pro/mcp`. Confirm to add `praxloop` to your MCP servers.
 

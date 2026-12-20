@@ -16,7 +16,11 @@ Keep your coding agent planning, building, testing, and fixing until the product
 
 Praxloop is a free hosted MCP server at `https://praxloop.pro/mcp` with no API key or signup required. Your client supplies the model and editor, while Praxloop manages the plan, verifies builds and real runtime tests, tracks bugs until they are fixed, and gives you a live progress page in your browser.
 
-[**Try Live Demo**](https://praxloop.pro/demo) | [**Install in Cursor**](https://cursor.com/install-mcp?name=praxloop&config=eyJ1cmwiOiJodHRwczovL3ByYXhsb29wLnByby9tY3AifQ%3D%3D) | [**Install in VS Code**](https://insiders.vscode.dev/redirect/mcp/install?name=praxloop&config=%7B%22type%22%3A%22http%22%2C%22url%22%3A%22https%3A%2F%2Fpraxloop.pro%2Fmcp%22%7D)
+<p>
+  <a href="https://praxloop.pro/demo"><img src="assets/btn-live-demo.svg" alt="Try Live Demo" height="32" /></a>
+  <a href="https://cursor.com/install-mcp?name=praxloop&config=eyJ1cmwiOiJodHRwczovL3ByYXhsb29wLnByby9tY3AifQ%3D%3D"><img src="assets/btn-install-cursor.svg" alt="Install in Cursor" height="32" /></a>
+  <a href="https://insiders.vscode.dev/redirect/mcp/install?name=praxloop&config=%7B%22type%22%3A%22http%22%2C%22url%22%3A%22https%3A%2F%2Fpraxloop.pro%2Fmcp%22%7D"><img src="assets/btn-install-vscode.svg" alt="Install in VS Code" height="32" /></a>
+</p>
 
 <p>
   <a href="https://praxloop.pro">
@@ -60,7 +64,9 @@ Or install directly via Claude Code's native plugin marketplace inside Claude Co
 
 ### Cursor
 
-One-click install: [**Install in Cursor**](https://cursor.com/install-mcp?name=praxloop&config=eyJ1cmwiOiJodHRwczovL3ByYXhsb29wLnByby9tY3AifQ%3D%3D)
+<p>
+  <a href="https://cursor.com/install-mcp?name=praxloop&config=eyJ1cmwiOiJodHRwczovL3ByYXhsb29wLnByby9tY3AifQ%3D%3D"><img src="assets/btn-install-cursor.svg" alt="Install in Cursor" height="32" /></a>
+</p>
 
 Or create `.cursor/mcp.json` in your repository root (or `~/.cursor/mcp.json` globally):
 
@@ -76,7 +82,10 @@ Or create `.cursor/mcp.json` in your repository root (or `~/.cursor/mcp.json` gl
 
 ### VS Code
 
-One-click install: [**Install in VS Code**](https://insiders.vscode.dev/redirect/mcp/install?name=praxloop&config=%7B%22type%22%3A%22http%22%2C%22url%22%3A%22https%3A%2F%2Fpraxloop.pro%2Fmcp%22%7D)
+<p>
+  <a href="https://insiders.vscode.dev/redirect/mcp/install?name=praxloop&config=%7B%22type%22%3A%22http%22%2C%22url%22%3A%22https%3A%2F%2Fpraxloop.pro%2Fmcp%22%7D"><img src="assets/btn-install-vscode.svg" alt="Install in VS Code" height="32" /></a>
+  <a href="https://insiders.vscode.dev/redirect/mcp/install?name=praxloop&config=%7B%22type%22%3A%22http%22%2C%22url%22%3A%22https%3A%2F%2Fpraxloop.pro%2Fmcp%22%7D&quality=insiders"><img src="assets/btn-install-vscode-insiders.svg" alt="Install in VS Code Insiders" height="32" /></a>
+</p>
 
 Or create `.vscode/mcp.json` in your repository root:
 
