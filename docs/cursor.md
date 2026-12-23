@@ -64,13 +64,13 @@ npx praxloop run --agent cursor-agent --auto-approve
 npx praxloop status --live
 ```
 
-`npx praxloop run` inherits your saved `AWAITING_USER_SETUP` configuration, fails over across configured CLIs (`claude`, `codex`, `cursor-agent`, `agy`, `gemini`) when a plan hits a usage limit, sleeps until the reset timestamp (+ 60s buffer) with OS wake-lock when all configured agents are on cooldown, and resumes via `get_next_step` while updating the live cooldown banner on `/p/:viewId`.
+`npx praxloop run` inherits your saved `AWAITING_USER_SETUP` configuration, fails over across configured CLIs (`claude`, `codex`, `cursor-agent`, `agy`, `gemini`, `opencode`) when a plan hits a usage limit, sleeps until the reset timestamp (+ 60s buffer) with OS wake-lock when all configured agents are on cooldown, and resumes via `get_next_step` while updating the live cooldown banner on `/p/:viewId`.
 
 ---
 
-## Setup, Local Skills, and Multi-CLI (v1.5.0)
+## Setup, Local Skills, and Multi-CLI (v1.8.0)
 
 - **1-by-1 setup & local prefs:** New projects run a 1-by-1 setup interview (`Deny`, `Allow`, `Always allow`, `Always deny`). Persistent choices stay strictly local in `~/.praxloop-prefs.json` with no remote preference storage (manage locally with `npx praxloop prefs`).
 - **Local rules and skills:** Optional `.praxloop-rules.md` / `.praxloop-rules.json` files are loaded during discovery when allowed. During `PHASE_0B_PREP`, Cursor uses `.cursor/rules` and `~/.cursor/skills` for local skill discovery (when `infinite_loop` is active, selected skills auto-install without pausing for confirmation).
 - **Natural-language resume:** Invoke `praxloop_resume` with optional `instructions`, `use`, `skip`, `rules`, or `routing` arguments to call `control_project` before continuing (including `reasoning`, `skills`, `research`, `prep`, or `reset_setup` with `rerun_prep: true`).
-- **Multi-CLI workers, plan review & cooldown failover:** Cursor maps to the `cursor-agent` binary in the 5-CLI allowlist (`claude`, `codex`, `cursor-agent`, `agy`, `gemini`). Worker commands run `cursor-agent -p` (with `--force --approve-mcps --trust` placed before `-p` only when `cli_auto_approve` is explicitly opted in, and suppressed during read-only `PHASE_1B_PLAN_REVIEW`). `npx praxloop run` uses the same configured CLIs for automatic quota failover and reports cooldown status via `control_project` (`report_cooldown` / `clear_cooldown`).
+- **Multi-CLI workers, plan review & cooldown failover:** Cursor maps to the `cursor-agent` binary in the 6-CLI allowlist (`claude`, `codex`, `cursor-agent`, `agy`, `gemini`, `opencode`). Worker commands run `cursor-agent -p` (with `--force --approve-mcps --trust` placed before `-p` only when `cli_auto_approve` is explicitly opted in, and suppressed during read-only `PHASE_1B_PLAN_REVIEW`). `npx praxloop run` uses the same configured CLIs for automatic quota failover and reports cooldown status via `control_project` (`report_cooldown` / `clear_cooldown`).

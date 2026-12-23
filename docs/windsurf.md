@@ -58,7 +58,7 @@ Preview the live 5-tab progress tracker before starting at [https://praxloop.pro
 
 Because Praxloop keeps your project anchor in a single flat 5-field `.praxloop.json` file in your workspace root, you can start a build in Windsurf and continue in Claude Code, Cursor, Antigravity, OpenCode, Codex, or Gemini CLI without losing milestones, requirements, or bug history.
 
-Windsurf is an IDE host (there is no separate headless `windsurf` CLI binary). To keep a Windsurf-started project running unattended across quota resets with multi-CLI failover and a clean Morning / Exit Summary (`0.5.0`), run `npx praxloop run` in the same workspace using one or more of the 6 allowlisted headless CLIs (`claude`, `codex`, `cursor-agent`, `agy`, `gemini`, `opencode`):
+Windsurf is an IDE host (there is no separate headless `windsurf` CLI binary). To keep a Windsurf-started project running unattended across quota resets with multi-CLI failover and a clean Morning / Exit Summary (`0.6.0`), run `npx praxloop run` in the same workspace using one or more of the 6 allowlisted headless CLIs (`claude`, `codex`, `cursor-agent`, `agy`, `gemini`, `opencode`):
 
 ```bash
 npx praxloop run --agents claude,codex,opencode --auto-approve
@@ -67,7 +67,7 @@ npx praxloop status --live
 
 ---
 
-## Setup, Local Rules, and Preferences (v1.7.0)
+## Setup, Local Rules, and Preferences (v1.8.0)
 
 - **Server surface:** Connects to **22 tools**, **4 prompts** (`praxloop_build`, `praxloop_resume`, `praxloop_audit`, `praxloop_worker`), **5 read-only resource templates**, and `ui://praxloop/tracker.html`.
 - **1-by-1 setup & local prefs:** New projects run a 1-by-1 setup interview (`Deny`, `Allow`, `Always allow`, `Always deny`, plus plain-text follow-ups for `user_rules_input` and `cli_role_assignment`). Persistent choices save locally in `~/.praxloop-prefs.json` with zero remote storage (manage locally with `npx praxloop prefs`).

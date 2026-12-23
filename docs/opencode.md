@@ -51,7 +51,7 @@ Preview the live 5-tab progress tracker before starting at [https://praxloop.pro
 
 ## Quota-Resilient Supervisor & Failover (`npx praxloop run`)
 
-Run OpenCode unattended across quota resets with automatic multi-CLI failover, the live terminal status box, and a clean Morning / Exit Summary (`0.5.0`):
+Run OpenCode unattended across quota resets with automatic multi-CLI failover, the live terminal status box, and a clean Morning / Exit Summary (`0.6.0`):
 
 ```bash
 npx praxloop run --agent opencode --auto-approve
@@ -63,7 +63,7 @@ npx praxloop status --live
 
 ---
 
-## Multi-CLI Workers, Local Skills, and Setup (v1.7.0)
+## Multi-CLI Workers, Local Skills, and Setup (v1.8.0)
 
 - **Server surface:** Connects to **22 tools**, **4 prompts** (`praxloop_build`, `praxloop_resume`, `praxloop_audit`, `praxloop_worker`), **5 read-only resource templates**, and `ui://praxloop/tracker.html`.
 - **OpenCode worker commands:** `opencode` is part of the 6-CLI allowlist (`claude`, `codex`, `cursor-agent`, `agy`, `gemini`, `opencode`).

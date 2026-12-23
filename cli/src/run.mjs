@@ -92,6 +92,8 @@ export function extractServerStateFromEnvelope(envelope) {
   return {
     project_name: typeof snap.project_name === 'string' ? snap.project_name : null,
     domain_pack: typeof snap.domain_pack === 'string' ? snap.domain_pack : null,
+    client_name: typeof snap.client_name === 'string' ? snap.client_name : null,
+    client_environment: typeof snap.client_environment === 'string' ? snap.client_environment : null,
     milestones_passed: typeof snap.milestones_passed === 'number' ? snap.milestones_passed : null,
     milestones_total: typeof snap.milestones_total === 'number' ? snap.milestones_total : null,
     phase: typeof envelope?.phase === 'string' ? envelope.phase : null,
@@ -1362,14 +1364,53 @@ export function formatExitSummaryText(summary, { secretTokens = [] } = {}) {
   return redactSecrets(lines.join('\n') + '\n', secretTokens);
 }
 
-async function applyRunOverrides({ anchor, flags, serverState, detectedBins, fetchImpl }) {
+const GUI_ONLY_CLIENT_NAMES = new Set(['claude_desktop', 'chatgpt']);
+
+export function mapCliBinaryToClientName(cliBinary) {
+  switch (cliBinary) {
+    case 'claude':
+      return 'claude_code';
+    case 'cursor-agent':
+      return 'cursor';
+    case 'agy':
+      return 'antigravity';
+    case 'opencode':
+      return 'opencode';
+    default:
+      return 'other';
+  }
+}
+
+export function mapClientNameToCliBinary(clientName) {
+  switch (clientName) {
+    case 'claude_code':
+      return 'claude';
+    case 'cursor':
+      return 'cursor-agent';
+    case 'antigravity':
+      return 'agy';
+    case 'opencode':
+      return 'opencode';
+    default:
+      return null;
+  }
+}
+
+export async function applyRunOverrides({ anchor, flags = {}, serverState = {}, detectedBins = {}, fetchImpl }) {
+  const requestedAgents = Array.isArray(flags.agents)
+    ? [...new Set(flags.agents.filter((c) => SUPPORTED_CLI_BINARIES.includes(c)))]
+    : [];
+  const requestedSingle = flags.agent && SUPPORTED_CLI_BINARIES.includes(flags.agent) ? flags.agent : null;
   const requestedClis =
-    Array.isArray(flags.agents) && flags.agents.length > 0
-      ? [...new Set(flags.agents)]
-      : flags.agent
-        ? [flags.agent]
+    requestedAgents.length > 0
+      ? requestedAgents
+      : requestedSingle
+        ? [requestedSingle]
         : [];
   const hasCliOverride = requestedClis.length > 0 || Boolean(flags.autoApprove);
+  const isStoredGuiOrChat =
+    GUI_ONLY_CLIENT_NAMES.has(serverState.client_name) ||
+    serverState.client_environment === 'chat_only';
   const useFeatures = [];
   const skipFeatures = [];
 
@@ -1381,7 +1422,7 @@ async function applyRunOverrides({ anchor, flags, serverState, detectedBins, fet
 
   let latestEnvelope = null;
 
-  if (hasCliOverride || useFeatures.length > 0) {
+  if (hasCliOverride || useFeatures.length > 0 || isStoredGuiOrChat) {
     const args = {
       project_token: anchor.project_token,
       action: 'use',
@@ -1389,16 +1430,36 @@ async function applyRunOverrides({ anchor, flags, serverState, detectedBins, fet
     if (useFeatures.length > 0) {
       args.features = useFeatures;
     }
-    if (hasCliOverride) {
+    if (hasCliOverride || isStoredGuiOrChat) {
       const localInstalled = SUPPORTED_CLI_BINARIES.filter((c) => Boolean(detectedBins[c]));
-      const enabledClis =
-        requestedClis.length > 0
-          ? requestedClis
-          : serverState.enabled_clis.length > 0
-            ? [...serverState.enabled_clis]
-            : localInstalled;
+      const fromStoredClient = mapClientNameToCliBinary(serverState.client_name);
+      const hostPrimaryCli =
+        (fromStoredClient && SUPPORTED_CLI_BINARIES.includes(fromStoredClient) ? fromStoredClient : null) ||
+        (typeof serverState.cli_role_mapping?.coding === 'string' &&
+        SUPPORTED_CLI_BINARIES.includes(serverState.cli_role_mapping.coding)
+          ? serverState.cli_role_mapping.coding
+          : null) ||
+        (Array.isArray(serverState.enabled_clis) && serverState.enabled_clis.length > 0
+          ? serverState.enabled_clis[0]
+          : null) ||
+        (localInstalled.length > 0 ? localInstalled[0] : null);
+
+      let enabledClis;
+      if (requestedAgents.length > 0) {
+        enabledClis = [...requestedAgents];
+        if (hostPrimaryCli && !enabledClis.includes(hostPrimaryCli)) {
+          enabledClis.push(hostPrimaryCli);
+        }
+      } else if (requestedSingle) {
+        enabledClis = [requestedSingle];
+      } else if (Array.isArray(serverState.enabled_clis) && serverState.enabled_clis.length > 0) {
+        enabledClis = [...serverState.enabled_clis];
+      } else {
+        enabledClis = [...localInstalled];
+      }
+
       const detectedClis = [
-        ...new Set([...serverState.detected_clis, ...localInstalled, ...enabledClis]),
+        ...new Set([...(serverState.detected_clis || []), ...localInstalled, ...enabledClis]),
       ].filter((c) => SUPPORTED_CLI_BINARIES.includes(c));
 
       const nextRoleMapping = {};
@@ -1409,10 +1470,18 @@ async function applyRunOverrides({ anchor, flags, serverState, detectedBins, fet
           nextRoleMapping[role] = enabledClis[0];
         }
       }
-      if (requestedClis.length > 0 && enabledClis.length > 0 && !nextRoleMapping.coding) {
+      if (enabledClis.length > 0 && !nextRoleMapping.coding) {
         nextRoleMapping.coding = enabledClis[0];
       }
 
+      const callerCli =
+        requestedClis[0] ||
+        (hostPrimaryCli && enabledClis.includes(hostPrimaryCli) ? hostPrimaryCli : null) ||
+        enabledClis[0] ||
+        localInstalled[0] ||
+        null;
+      args.client_name = mapCliBinaryToClientName(callerCli);
+      args.client_environment = 'local_coding_agent';
       args.detected_clis = detectedClis;
       args.enabled_clis = enabledClis;
       args.cli_role_mapping = nextRoleMapping;

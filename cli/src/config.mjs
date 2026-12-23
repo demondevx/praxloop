@@ -37,7 +37,7 @@ export const SUPPORTED_CLIENT_TARGETS = [
 ];
 
 export const MAX_REFERENCE_FILES = 25;
-export const REFERENCE_IMAGE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg'];
+export const REFERENCE_IMAGE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg', '.avif'];
 export const REFERENCE_VIDEO_EXTENSIONS = ['.mp4', '.webm', '.mov', '.mkv'];
 export const REFERENCE_DOC_EXTENSIONS = ['.txt', '.md', '.pdf', '.json'];
 export const ALLOWED_REFERENCE_EXTENSIONS = new Set([
@@ -69,7 +69,7 @@ export const REFERENCES_README_TEXT = [
   'Praxloop Local References (.praxloop/references/)',
   '',
   'Drop up to 25 reference files in this directory anytime:',
-  '  - Images: .png, .jpg, .jpeg, .webp, .gif, .svg (up to 25 MB each)',
+  '  - Images: .png, .jpg, .jpeg, .webp, .gif, .svg, .avif (up to 25 MB each)',
   '  - Videos: .mp4, .webm, .mov, .mkv (up to 250 MB each)',
   '  - Docs:   .txt, .md, .pdf, .json (up to 25 MB each)',
   '',
@@ -829,10 +829,20 @@ export function parseSseJsonRpcResponse(text, expectedId) {
   return parsedMessages[parsedMessages.length - 1] ?? null;
 }
 
+export const CLI_VERSION = (() => {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+    return typeof pkg?.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '0.6.0';
+  } catch {
+    return '0.6.0';
+  }
+})();
+export const CLI_USER_AGENT = `praxloop-cli/${CLI_VERSION}`;
+
 export async function callMcpJsonRpc(
   endpoint,
   rpcBody,
-  { fetchImpl = globalThis.fetch, timeoutMs = 5000 } = {}
+  { fetchImpl = globalThis.fetch, timeoutMs = 5000, userAgent = CLI_USER_AGENT } = {}
 ) {
   const url = validateEndpointUrl(endpoint);
   const res = await fetchImpl(url.toString(), {
@@ -840,6 +850,7 @@ export async function callMcpJsonRpc(
     headers: {
       'Content-Type': 'application/json',
       Accept: 'application/json, text/event-stream',
+      'User-Agent': userAgent,
     },
     body: JSON.stringify(rpcBody),
     redirect: 'error',

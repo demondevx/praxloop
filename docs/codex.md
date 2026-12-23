@@ -54,7 +54,7 @@ Preview the live 5-tab progress tracker before starting at [https://praxloop.pro
 
 ## Quota-Resilient Supervisor (`npx praxloop run`)
 
-Run Codex unattended across quota resets with automatic multi-CLI failover, the live terminal status box, and a clean Morning / Exit Summary (`0.5.0`):
+Run Codex unattended across quota resets with automatic multi-CLI failover, the live terminal status box, and a clean Morning / Exit Summary (`0.6.0`):
 
 ```bash
 npx praxloop run --agent codex --auto-approve
@@ -66,7 +66,7 @@ Pass `--plain` to disable the live ANSI status box or `--json` for machine-reada
 
 ---
 
-## Multi-CLI Workers, Role Permissions, and Setup (v1.7.0)
+## Multi-CLI Workers, Role Permissions, and Setup (v1.8.0)
 
 - **Server surface:** Connects to **22 tools**, **4 prompts** (`praxloop_build`, `praxloop_resume`, `praxloop_audit`, `praxloop_worker`), **5 read-only resource templates**, and `ui://praxloop/tracker.html`.
 - **Codex worker commands:** `codex` is one of the 6 allowlisted local CLIs (`claude`, `codex`, `cursor-agent`, `agy`, `gemini`, `opencode`). Worker commands invoke `codex exec` (adding `--full-auto` only when `cli_auto_approve` is explicitly opted in for the `coding` role, and adding `--sandbox read-only` during read-only roles and `PHASE_1B_PLAN_REVIEW`).

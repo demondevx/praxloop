@@ -15,25 +15,32 @@ import {
   runCli,
 } from '../src/commands.mjs';
 import {
+  callMcpJsonRpc,
   CLAUDE_CODE_ADD_CMD,
   cleanPraxloopConfigs,
+  CLI_USER_AGENT,
   detectInstalledClientTargets,
   inspectPraxloopConfigHygiene,
   maskProjectToken,
   mergeCodexTomlConfig,
   mergeJsonMcpConfig,
   PRAXLOOP_MCP_URL,
+  REFERENCE_IMAGE_EXTENSIONS,
+  REFERENCES_README_TEXT,
   SUPPORTED_CLI_BINARIES,
   SUPPORTED_CLIENT_TARGETS,
 } from '../src/config.mjs';
 import { evaluateStopHookEnvelope, runStopHook } from '../src/hook.mjs';
 import {
+  applyRunOverrides,
   buildAgentSpawnSpec,
   buildSupervisorPrompt,
   detectContextOrTurnLimit,
+  extractServerStateFromEnvelope,
   formatDurationCompact,
   formatFailoverRail,
   killProcessTree,
+  mapCliBinaryToClientName,
   parseRateLimitSignal,
   parseResetTimestamp,
   PRODUCTION_COMPLETE_STAR_NOTE,
@@ -99,7 +106,7 @@ function readReqBody(req) {
 
 test('--version and help output via CLI entrypoint', () => {
   const ver = execFileSync(process.execPath, [BIN_PATH, '--version'], { encoding: 'utf8' }).trim();
-  assert.equal(ver, '0.5.0');
+  assert.equal(ver, '0.6.0');
 
   const help = execFileSync(process.execPath, [BIN_PATH, 'help'], { encoding: 'utf8' });
   assert.match(help, /praxloop run/);
@@ -122,7 +129,7 @@ function makeOfflineFetch() {
   };
 }
 
-function makeMockMcpHandshakeFetch({ version = '1.7.0', toolCount = 22, sse = false } = {}) {
+function makeMockMcpHandshakeFetch({ version = '1.8.0', toolCount = 22, sse = false } = {}) {
   return async (url, init = {}) => {
     const body = JSON.parse(String(init.body || '{}'));
     let rpcPayload;
@@ -710,7 +717,7 @@ test('installed .claude/hooks/praxloop-stop.mjs script blocks/allows via real HT
 test('doctor verifies Node, .praxloop.json, hygiene, gitignore, references, prefs, Stop hook, and live /healthz + /mcp', async (t) => {
   const { projectDir, homeDir } = makeTempWorkspace(t);
   const secretToken = 'pxl_doctortoken0123456789abcdef0123456789abcdef';
-  let mcpVersion = '1.7.0';
+  let mcpVersion = '1.8.0';
   let mcpToolsCount = 22;
 
   const baseUrl = await startMockServer(t, async (req, res) => {
@@ -804,7 +811,7 @@ test('doctor verifies Node, .praxloop.json, hygiene, gitignore, references, pref
   assert.equal(report.errors, 0);
   const remoteMcp = report.checks.find((c) => c.name === 'remote_mcp');
   assert.equal(remoteMcp.status, 'ok');
-  assert.equal(remoteMcp.extra.version, '1.7.0');
+  assert.equal(remoteMcp.extra.version, '1.8.0');
   assert.equal(remoteMcp.extra.tool_count, 22);
 
   // Mismatch tool count & stray root file -> exit 1
@@ -2923,7 +2930,7 @@ test('v0.5.0: init configures opencode and windsurf targets with .bak backups an
       cwd: projectDir,
       homeDir,
       env: { PATH: binDir, PATHEXT: '.EXE;.CMD' },
-      fetchImpl: makeMockMcpHandshakeFetch({ version: '1.7.0', toolCount: 22, sse: true }),
+      fetchImpl: makeMockMcpHandshakeFetch({ version: '1.8.0', toolCount: 22, sse: true }),
     }
   );
   assert.equal(code, 0, err.read());
@@ -2958,7 +2965,7 @@ test('v0.5.0: init configures opencode and windsurf targets with .bak backups an
       cwd: projectDir,
       homeDir,
       env: { PATH: '' },
-      fetchImpl: makeMockMcpHandshakeFetch({ version: '1.7.0', toolCount: 22, sse: false }),
+      fetchImpl: makeMockMcpHandshakeFetch({ version: '1.8.0', toolCount: 22, sse: false }),
     }
   );
   assert.equal(jsonCode, 0, jsonErr.read());
@@ -2966,7 +2973,7 @@ test('v0.5.0: init configures opencode and windsurf targets with .bak backups an
   assert.equal(parsed.ok, true);
   assert.equal(parsed.handshake.ok, true);
   assert.equal(parsed.handshake.tool_count, 22);
-  assert.equal(parsed.handshake.server_version, '1.7.0');
+  assert.equal(parsed.handshake.server_version, '1.8.0');
   assert.match(parsed.starter_prompt, /^Next step: Paste into OpenCode:/);
 
   // 3. Offline / wrong tool count fallback is non-fatal and preserves written config files
@@ -3189,4 +3196,251 @@ test('v0.5.0: hash supports 250 MB video cap vs 25 MB non-video cap and inspects
   assert.equal(vidCode, 0, vidErr.read());
   const hashed = JSON.parse(vidOut.read());
   assert.equal(hashed[0].label, 'ref-7.mp4');
+});
+
+test('v0.6.0: .avif support in reference extensions, README, hygiene, and hash', async (t) => {
+  const { projectDir, homeDir } = makeTempWorkspace(t);
+  assert.equal(REFERENCE_IMAGE_EXTENSIONS.includes('.avif'), true);
+  assert.match(REFERENCES_README_TEXT, /\.avif/);
+  assert.equal(getMaxLocalEvidenceBytesForPath('hero.avif'), 25_000_000);
+
+  const refsDir = path.join(projectDir, '.praxloop', 'references');
+  fs.mkdirSync(refsDir, { recursive: true });
+  const avifPath = path.join(refsDir, 'hero.avif');
+  const avifData = Buffer.from('avif-mock-binary-payload');
+  fs.writeFileSync(avifPath, avifData);
+
+  const hygiene = inspectPraxloopConfigHygiene(projectDir);
+  assert.equal(hygiene.referenceImageCount, 1);
+
+  const out = makeStreamCapture();
+  const err = makeStreamCapture();
+  const code = await runCli(['hash', '.praxloop/references/hero.avif', '--dir', projectDir], {
+    stdout: out.stream,
+    stderr: err.stream,
+    cwd: projectDir,
+    homeDir,
+  });
+  assert.equal(code, 0, err.read());
+  const hashed = JSON.parse(out.read());
+  assert.equal(hashed[0].path, '.praxloop/references/hero.avif');
+  assert.equal(hashed[0].label, 'hero.avif');
+  assert.equal(hashed[0].size_bytes, avifData.length);
+  assert.equal(hashed[0].sha256, crypto.createHash('sha256').update(avifData).digest('hex'));
+});
+
+test('v0.6.0: callMcpJsonRpc sends User-Agent praxloop-cli/0.6.0 and extractServerStateFromEnvelope extracts client_name and client_environment', async (t) => {
+  assert.equal(CLI_USER_AGENT, 'praxloop-cli/0.6.0');
+  const seenHeaders = [];
+  const baseUrl = await startMockServer(t, async (req, res) => {
+    seenHeaders.push(req.headers['user-agent']);
+    await readReqBody(req);
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 'ua-test',
+        result: {
+          structuredContent: {
+            phase: 'PHASE_2_MILESTONE_BUILD',
+            loop_status: 'MUST_CONTINUE',
+            state_snapshot: {
+              client_name: 'claude_desktop',
+              client_environment: 'chat_only',
+              enabled_clis: [],
+              detected_clis: [],
+            },
+          },
+        },
+      })
+    );
+  });
+
+  const rpcRes = await callMcpJsonRpc(`${baseUrl}/mcp`, {
+    jsonrpc: '2.0',
+    id: 'ua-test',
+    method: 'tools/call',
+    params: { name: 'get_next_step', arguments: { project_token: 'pxl_ua_test_123456' } },
+  });
+  assert.equal(seenHeaders[0], 'praxloop-cli/0.6.0');
+
+  const extracted = extractServerStateFromEnvelope(rpcRes.result.structuredContent);
+  assert.equal(extracted.client_name, 'claude_desktop');
+  assert.equal(extracted.client_environment, 'chat_only');
+});
+
+test('v0.6.0: applyRunOverrides handles GUI-to-CLI resume, caller client_name mapping, and host CLI inclusion for --agents', async (t) => {
+  assert.equal(mapCliBinaryToClientName('claude'), 'claude_code');
+  assert.equal(mapCliBinaryToClientName('cursor-agent'), 'cursor');
+  assert.equal(mapCliBinaryToClientName('agy'), 'antigravity');
+  assert.equal(mapCliBinaryToClientName('opencode'), 'opencode');
+  assert.equal(mapCliBinaryToClientName('codex'), 'other');
+  assert.equal(mapCliBinaryToClientName('gemini'), 'other');
+
+  const controlCalls = [];
+  const seenUserAgents = [];
+  const baseUrl = await startMockServer(t, async (req, res) => {
+    seenUserAgents.push(req.headers['user-agent']);
+    const body = JSON.parse(await readReqBody(req));
+    const args = body.params?.arguments || {};
+    controlCalls.push(args);
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: body.id,
+        result: {
+          structuredContent: {
+            phase: 'PHASE_2_MILESTONE_BUILD',
+            loop_status: 'MUST_CONTINUE',
+            state_snapshot: {
+              client_name: args.client_name || 'claude_desktop',
+              client_environment: args.client_environment || 'chat_only',
+              enabled_clis: args.enabled_clis || [],
+              detected_clis: args.detected_clis || [],
+              cli_role_mapping: args.cli_role_mapping || {},
+              cli_auto_approve: Boolean(args.cli_auto_approve),
+            },
+          },
+        },
+      })
+    );
+  });
+
+  const anchor = { project_token: 'pxl_gui_resume_123456', endpoint: `${baseUrl}/mcp` };
+
+  // 1. GUI-to-CLI resume without CLI flags still promotes client_name & client_environment
+  await applyRunOverrides({
+    anchor,
+    flags: {},
+    serverState: {
+      client_name: 'claude_desktop',
+      client_environment: 'chat_only',
+      enabled_clis: [],
+      detected_clis: [],
+      cli_role_mapping: {},
+    },
+    detectedBins: { claude: '/usr/bin/claude', codex: '/usr/bin/codex' },
+  });
+  assert.equal(controlCalls.length, 1);
+  assert.equal(controlCalls[0].action, 'use');
+  assert.equal(controlCalls[0].client_name, 'claude_code');
+  assert.equal(controlCalls[0].client_environment, 'local_coding_agent');
+  assert.deepEqual(controlCalls[0].enabled_clis, ['claude', 'codex']);
+  assert.equal(seenUserAgents[0], 'praxloop-cli/0.6.0');
+
+  // 2. --agents codex,gemini with host CLI claude detected includes host/primary CLI alongside --agents
+  controlCalls.length = 0;
+  await applyRunOverrides({
+    anchor,
+    flags: { agents: ['codex', 'gemini'], autoApprove: true },
+    serverState: {
+      client_name: 'claude_desktop',
+      client_environment: 'chat_only',
+      enabled_clis: [],
+      detected_clis: [],
+      cli_role_mapping: {},
+    },
+    detectedBins: { claude: '/usr/bin/claude', codex: '/usr/bin/codex', gemini: '/usr/bin/gemini' },
+  });
+  assert.equal(controlCalls.length, 1);
+  assert.equal(controlCalls[0].client_name, 'other');
+  assert.equal(controlCalls[0].client_environment, 'local_coding_agent');
+  assert.equal(controlCalls[0].cli_auto_approve, true);
+  assert.deepEqual(controlCalls[0].enabled_clis, ['codex', 'gemini', 'claude']);
+
+  // 3. Single --agent cursor-agent does NOT force other CLIs into enabled_clis and maps client_name -> 'cursor'
+  controlCalls.length = 0;
+  await applyRunOverrides({
+    anchor,
+    flags: { agent: 'cursor-agent', autoApprove: true },
+    serverState: {
+      client_name: 'claude_code',
+      client_environment: 'local_coding_agent',
+      enabled_clis: ['claude'],
+      detected_clis: ['claude', 'cursor-agent'],
+      cli_role_mapping: { coding: 'claude' },
+    },
+    detectedBins: { claude: '/usr/bin/claude', 'cursor-agent': '/usr/bin/cursor-agent' },
+  });
+  assert.equal(controlCalls.length, 1);
+  assert.equal(controlCalls[0].client_name, 'cursor');
+  assert.equal(controlCalls[0].client_environment, 'local_coding_agent');
+  assert.deepEqual(controlCalls[0].enabled_clis, ['cursor-agent']);
+
+  // 4. End-to-end runCli GUI-to-CLI resume from claude_desktop with --agents codex,claude --auto-approve
+  const { projectDir, homeDir, binDir } = makeTempWorkspace(t);
+  makeFakeExecutable(binDir, 'claude', 'console.log("claude ok"); process.exit(0);');
+  makeFakeExecutable(binDir, 'codex', 'console.log("codex ok"); process.exit(0);');
+
+  let e2ePhase = 'PHASE_2_MILESTONE_BUILD';
+  let e2eStatus = 'MUST_CONTINUE';
+  let e2eClientName = 'claude_desktop';
+  let e2eClientEnv = 'chat_only';
+  let e2eAutoApprove = false;
+  let e2eEnabledClis = [];
+  const e2eCalls = [];
+
+  const e2eBaseUrl = await startMockServer(t, async (req, res) => {
+    if (req.url === '/mcp' && req.method === 'POST') {
+      const body = JSON.parse(await readReqBody(req));
+      const toolName = body.params?.name;
+      const args = body.params?.arguments || {};
+      e2eCalls.push({ ua: req.headers['user-agent'], toolName, args });
+      if (toolName === 'control_project' && args.action === 'use') {
+        e2eClientName = args.client_name;
+        e2eClientEnv = args.client_environment;
+        e2eAutoApprove = Boolean(args.cli_auto_approve);
+        e2eEnabledClis = args.enabled_clis || [];
+        e2ePhase = 'PRODUCTION_COMPLETE';
+        e2eStatus = 'PRODUCTION_COMPLETE';
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: body.id,
+          result: {
+            structuredContent: {
+              phase: e2ePhase,
+              loop_status: e2eStatus,
+              state_snapshot: {
+                client_name: e2eClientName,
+                client_environment: e2eClientEnv,
+                enabled_clis: e2eEnabledClis,
+                detected_clis: ['claude', 'codex'],
+                cli_auto_approve: e2eAutoApprove,
+                paused: false,
+              },
+            },
+          },
+        })
+      );
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  writeAnchor(projectDir, e2eBaseUrl, 'pxl_e2e_gui_resume_1234567890abcdef');
+  const e2eOut = makeStreamCapture();
+  const e2eErr = makeStreamCapture();
+  const e2eCode = await runCli(
+    ['run', '--dir', projectDir, '--agents', 'codex,claude', '--auto-approve', '--no-keep-awake'],
+    {
+      stdout: e2eOut.stream,
+      stderr: e2eErr.stream,
+      cwd: projectDir,
+      homeDir,
+      env: { ...process.env, PATH: binDir, PATHEXT: '.CMD;.EXE' },
+    }
+  );
+  assert.equal(e2eCode, 0, e2eErr.read() + e2eOut.read());
+  const controlCall = e2eCalls.find((c) => c.toolName === 'control_project');
+  assert.ok(controlCall);
+  assert.equal(controlCall.ua, 'praxloop-cli/0.6.0');
+  assert.equal(controlCall.args.client_name, 'other');
+  assert.equal(controlCall.args.client_environment, 'local_coding_agent');
+  assert.equal(controlCall.args.cli_auto_approve, true);
+  assert.deepEqual(controlCall.args.enabled_clis, ['codex', 'claude']);
 });

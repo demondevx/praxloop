@@ -64,9 +64,9 @@ If your environment requires a local stdio bridge:
 
 ---
 
-## Setup, Local Skills, and Multi-CLI (v1.5.0)
+## Setup, Local Skills, and Multi-CLI (v1.8.0)
 
 - **Server surface:** Refresh loads **22 tools**, **4 prompts** (`praxloop_build`, `praxloop_resume`, `praxloop_audit`, `praxloop_worker`), and **5 read-only resource templates**.
 - **1-by-1 setup & local prefs:** New projects ask optional setup questions one at a time (`Deny`, `Allow`, `Always allow`, `Always deny`). Saved preferences stay locally in `~/.praxloop-prefs.json` with zero remote storage (manage locally with `npx praxloop prefs`).
 - **Local rules and skills:** Optional `.praxloop-rules.md` / `.praxloop-rules.json` files are loaded during discovery when enabled. During `PHASE_0B_PREP`, Antigravity checks `.agents/skills` and `~/.gemini/antigravity/skills` (when `infinite_loop` is active, selected skills auto-install without pausing for confirmation).
-- **Multi-CLI workers, plan review & cooldown failover:** Antigravity maps to the `agy` binary in the 5-CLI allowlist (`claude`, `codex`, `cursor-agent`, `agy`, `gemini`). Worker templates run `agy -p` (with `--dangerously-skip-permissions` placed before `-p` only when `cli_auto_approve` is explicitly opted in, and suppressed during read-only `PHASE_1B_PLAN_REVIEW`). `npx praxloop run` uses the same configured CLIs for automatic quota failover and reports cooldown status via `control_project` (`report_cooldown` / `clear_cooldown`).
+- **Multi-CLI workers, plan review & cooldown failover:** Antigravity maps to the `agy` binary in the 6-CLI allowlist (`claude`, `codex`, `cursor-agent`, `agy`, `gemini`, `opencode`). Worker templates run `agy -p` (with `--dangerously-skip-permissions` placed before `-p` only when `cli_auto_approve` is explicitly opted in, and suppressed during read-only `PHASE_1B_PLAN_REVIEW`). `npx praxloop run` uses the same configured CLIs for automatic quota failover and reports cooldown status via `control_project` (`report_cooldown` / `clear_cooldown`).

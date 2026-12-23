@@ -44,7 +44,7 @@ export const MAX_LOCAL_EVIDENCE_BYTES = 25_000_000;
 export const MAX_VIDEO_EVIDENCE_BYTES = 250_000_000;
 export const MAX_HASH_FILES = 64;
 export const MAX_HASH_TOTAL_BYTES = 1_000_000_000;
-export const EXPECTED_MCP_SERVER_VERSION = '1.7.0';
+export const EXPECTED_MCP_SERVER_VERSION = '1.8.0';
 export const EXPECTED_MCP_TOOL_COUNT = 22;
 
 const VIDEO_EXTENSION_SET = new Set(REFERENCE_VIDEO_EXTENSIONS);
@@ -57,7 +57,7 @@ export function getMaxLocalEvidenceBytesForPath(filePath) {
 export function getPackageVersion() {
   const pkgPath = new URL('../package.json', import.meta.url);
   const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
-  return pkg.version || '0.5.0';
+  return pkg.version || '0.6.0';
 }
 
 export function renderHelpText() {

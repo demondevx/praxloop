@@ -2,6 +2,21 @@
 
 All notable updates to Praxloop are listed here.
 
+## [v1.8.0] - 2026-12-23
+
+Documents MCP server `v1.8.0` (GitHub tag/release `v1.8.0`, Official MCP Registry `1.8.0`, and Native Plugins `1.8.0`) and CLI `0.6.0`. Preserves the exact **22** MCP tools, **4** prompts, **5** resource templates + `ui://praxloop/tracker.html`, and **0** new database tables.
+
+### Added
+- **GUI-to-CLI Resume & N-CLI Host Inclusion (`cli/` `0.6.0` + Server `v1.8.0`):** `cli/` sends `User-Agent: praxloop-cli/0.6.0` on MCP JSON-RPC calls, extracts `client_name` and `client_environment`, includes the host/primary CLI alongside `--agents` in `enabled_clis`, and passes non-GUI `client_name` + `client_environment: "local_coding_agent"` to `control_project(action="use")` when resuming projects originally started in GUI-only or `chat_only` clients (`claude_desktop`, `chatgpt`) so `cli_auto_approve`, `detected_clis`, `enabled_clis`, and `cli_role_mapping` work cleanly while still blocking genuine GUI-only/chat-only callers.
+- **Role-Scoped Auto-Tasks & Secondary CLI Completion Gate:** Enabling 2+ CLIs (`claude`, `codex`, `cursor-agent`, `agy`, `gemini`, `opencode`) automatically generates role-scoped milestone tasks in `project_tasks` (keeping non-coding roles strictly read-only with `touched_files: []`) and verifies secondary CLI task completion or explicit fallback/unavailability handling at cycle sign-off (`submit_final_audit`), while synchronizing `Setup Answers`, `Current Project Settings`, `Active Agents`, and `cli_role_mapping`.
+- **High-Fanout Parallel Subagent Delegation (`10-20` Subagents):** `delegation_plan` and milestone/bug/audit directives scale automatically to **10-20 specialized parallel subagents** with strictly disjoint `owned_files` per subsystem on complex or multi-milestone projects for subagent-capable clients (while keeping compact envelope caching intact).
+- **Deep Prep Skills Gate (`15-20` Skills):** Raised `PHASE_0B_PREP` candidate selection from `5` to `20` and enforced adopting **15-20 skills** (combining local `.md` files and installed GitHub skills) when `github_skills` is allowed (`github_and_installed`), with an explicit `tiny_project_exception` + `tiny_project_reason` escape hatch for genuinely tiny single-file projects.
+- **`.avif` Reference & Evidence Support:** Added `.avif` across local `.praxloop/references/`, `praxloop hash`, MCP media validation, schemas, and documentation.
+
+### Fixed
+- **MCP App Tracker Sync & Stale-State Self-Healing (`ui://praxloop/tracker.html`):** Updated `tracker.html` (`1.8.0`) to parse both `structuredContent` and JSON `content[0].text` fallback, accurately map all 16 phases across stages 1..5, and keep `get_next_step` recovery envelopes truthful. Added automatic stale-state reconciliation on `get_next_step` (reconciling open bugs into `BUG_FIX_LOOP` / `BUG_LIVE_REVERIFY`, keeping `infinite_loop: true` synchronized with `mode: "full_autopilot"`, aligning `active_round_folder` with the active Visual Review round, and scoping active Loop Improvements paths cleanly to the current cycle).
+- **Live Tracker & Engine Fixes:** Fixed `submit_bug_fix` bug `Attempts` counter stuck at `0` on 1-shot fixes, prevented `submit_milestone_build` from advancing to `LIVE_ACTION_VERIFICATION` while open bugs exist, enabled `report_bug` from `PHASE_2_MILESTONE_BUILD`, deduplicated `local_evidence_paths` across storage, `/p/:viewId`, and `.md` exports, switched display truncation to word boundaries, fixed `1 run` grammar, clarified open vs total bug counts, removed empty `src=""` on the hidden lightbox `<img>`, and added `superseded_rule_ids` replacement + `PACK-*` conflict guidance in `control_project(action="update_rules")`.
+
 ## [1.9.0] - 2026-12-23
 
 Documents MCP server `v1.7.0` (GitHub tag/release `v1.7.0` and Official MCP Registry `1.7.0`) and CLI `0.5.0`. Preserves the exact **22** MCP tools, **4** prompts, **5** resource templates, and **0** new database tables, and adds **1** static MCP App resource (`ui://praxloop/tracker.html`).

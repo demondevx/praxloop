@@ -7,14 +7,14 @@
   },
   "metadata": {
     "description": "Free remote MCP server that guides coding agents through planning, live runtime verification, bug-fix loops, and continuous improvements.",
-    "version": "1.7.0"
+    "version": "1.8.0"
   },
   "plugins": [
     {
       "name": "praxloop",
       "source": "./",
       "description": "Connect Claude Code to Praxloop (https://praxloop.pro/mcp) for milestone planning, live verification, bug tracking, and continuous build loops with no API key required.",
-      "version": "1.7.0",
+      "version": "1.8.0",
       "author": {
         "name": "Praxloop",
         "email": "support@praxloop.pro",
