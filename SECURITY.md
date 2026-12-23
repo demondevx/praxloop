@@ -16,8 +16,9 @@ Praxloop is a remote planning, verification, and tracking server. Your coding cl
 
 - **Zero remote filesystem access:** Praxloop servers cannot read your local disk, browse your repository, or execute shell commands on your machine.
 - **Zero API keys requested or stored:** Praxloop is free and keyless. When a milestone requires external secrets, `request_credentials` and `confirm_credentials_ready` track environment variable names only (such as `STRIPE_SECRET_KEY` or `DISCORD_BOT_TOKEN`). Actual secret values remain strictly on your machine.
-- **What is transmitted:** Project name, goal, specifications, milestones, requirements, bug reports, build/test output summaries, local file-path strings for Cycle 2+ loop evidences, and optional Cycle 1 compressed screenshots (`<= 120 KB`, magic-byte verified PNG/JPEG/WebP).
-- **What is never transmitted:** Your full source tree, `.env` files, local API keys, raw `~/.praxloop-prefs.json` storage, or git credentials.
+- **What is transmitted:** Project name, goal, specifications, milestones, requirements, bug reports, build/test output summaries, local file-path strings for Cycle 2+ loop evidences and `.praxloop/references/` (up to 25 local-only image/video/document paths + optional hashes; media bytes are never uploaded), and optional Cycle 1 compressed screenshots (`<= 120 KB`, magic-byte verified PNG/JPEG/WebP).
+- **What is never transmitted:** Your full source tree, `.env` files, local API keys, raw `~/.praxloop-prefs.json` storage, local `.praxloop/references/` file contents, or git credentials.
+- **MCP App UI token isolation:** `ui://praxloop/tracker.html` and `structuredContent.tracker` expose read-only progress metadata and `/p/:viewId` links only, never `project_token`.
 
 ---
 
@@ -48,6 +49,25 @@ Praxloop separates write access from read-only progress viewing:
 - **Local-only preferences & rules:** Choices saved with `Always allow` or `Always deny` stay in `~/.praxloop-prefs.json` on your machine. Untrusted repository `.praxloop-rules.md` and `.praxloop-rules.json` files are size-bounded, ignore control fields such as `cli_auto_approve`, and cannot bypass verification gates.
 - **Explicit `cli_auto_approve` opt-in:** Unattended child-CLI flags are off by default, reset to `false` when CLIs are added or swapped unless explicitly re-confirmed, and are suppressed on read-only roles and reviews.
 - **Transport & rate limits:** The MCP endpoint accepts stateless `POST /mcp` JSON requests (`GET`, `DELETE`, and `HEAD` return `405` with `Allow: POST`), enforces per-IP and per-project rate limits, and serves all traffic over HTTPS.
+
+---
+
+## Independent TLS & Header Verification
+
+Verify live TLS configuration and HTTP security headers on `praxloop.pro` anytime using third-party scanners:
+
+- [SSL Labs Server Test for `praxloop.pro`](https://www.ssllabs.com/ssltest/analyze.html?d=praxloop.pro)
+- [SecurityHeaders.com Scan for `praxloop.pro`](https://securityheaders.com/?q=https://praxloop.pro&followRedirects=on)
+
+---
+
+## Vulnerability Disclosure & Researcher Safe Harbor
+
+Praxloop welcomes good-faith security research. We commit not to pursue civil or criminal legal action against researchers who follow responsible disclosure rules:
+
+- Test only against your own projects and accounts, and never access, modify, or exfiltrate other users' project data, tokens, or credentials.
+- Avoid denial-of-service attacks, automated volumetric load testing, spam, or social engineering against Praxloop staff or users.
+- Report findings promptly to `support@praxloop.pro` or via [GitHub Security Advisories](https://github.com/demondevx/praxloop/security/advisories/new) and allow reasonable time for remediation before public disclosure.
 
 ---
 

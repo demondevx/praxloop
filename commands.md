@@ -1,32 +1,33 @@
 # Commands Reference
 
-All terminal commands, child CLI prefixes, MCP slash commands, setup replies, and plain-English prompts for Praxloop (`v1.6.0`, CLI `0.4.0`).
+All terminal commands, child CLI prefixes, MCP slash commands, setup replies, and plain-English prompts for Praxloop (`v1.7.0`, CLI `0.5.0`).
 
-For client setup files and config snippets (Cursor, VS Code, Antigravity, Codex, Gemini CLI, Claude Desktop, ChatGPT), see the [Quickstart in README.md](README.md#quickstart) or [praxloop.pro/docs](https://praxloop.pro/docs). For full tool schemas, see [docs/tools.md](docs/tools.md).
+For client setup files and config snippets (Cursor, VS Code, Antigravity, OpenCode, Windsurf, Codex, Gemini CLI, Claude Desktop, ChatGPT), see the [Quickstart in README.md](README.md#quickstart) or [praxloop.pro/docs](https://praxloop.pro/docs). For full tool schemas, see [docs/tools.md](docs/tools.md).
 
 ---
 
 ## 1. Terminal Commands
 
-### Praxloop CLI (`npx praxloop`, `0.4.0`)
+### Praxloop CLI (`npx praxloop`, `0.5.0`)
 
 Requires Node.js 22 or newer (zero dependencies). See [cli/README.md](cli/README.md) for all flags (`--agent`, `--agents`, `--auto-approve`, `--visual-review`, `--infinite-loop`, `--checkpoints`, `--retry-minutes`, `--keep-awake`, `--no-keep-awake`, `--no-wait-on-limit`, `--max-failures`, `--dry-run`, `--plain`, `--live`, `--client`, `--dir`, `--global`, `--hook`, `--global-hook`, `--clean-config`, `--archive-active`, `--yes`, `--no-exec`, `--no-open`, `--once`, `--poll`, `--interval`, `--json`).
 
 ```bash
-# Run quota-resilient local supervisor with live ANSI status box, multi-CLI failover, and auto-resume after quota resets
+# Run quota-resilient local supervisor with live ANSI status box, multi-CLI failover, Morning / Exit Summary, and auto-resume
 npx praxloop run
 npx praxloop run --auto-approve
-npx praxloop run --agents claude,codex,gemini --auto-approve
+npx praxloop run --agents claude,codex,gemini,opencode --auto-approve
+npx praxloop run --agent opencode --auto-approve
 npx praxloop run --agent claude --infinite-loop=allow --visual-review=allow --checkpoints=none --auto-approve
 npx praxloop run --retry-minutes 20 --max-failures 3 --no-wait-on-limit
 npx praxloop run --plain
 npx praxloop run --dry-run --json
 
-# Detect installed clients, back up existing configs (.bak), clean stray configs, create .praxloop/references/, and add Praxloop
+# Detect installed clients, back up existing configs (.bak), clean stray configs, create .praxloop/references/, verify POST /mcp (22 tools), and add Praxloop
 npx praxloop init
 
-# Target specific clients without prompts and install local Claude Code Stop hook
-npx praxloop init --client claude-code,cursor --hook --yes
+# Target specific clients (claude-code, claude-desktop, cursor, antigravity, codex, gemini, opencode, windsurf) without prompts
+npx praxloop init --client claude-code,cursor,opencode,windsurf --hook --yes
 
 # Install global Claude Code Stop hook (~/.claude/hooks/praxloop-stop.mjs)
 npx praxloop init --client claude-code --global-hook --yes
@@ -109,21 +110,21 @@ codex mcp add praxloop --url https://praxloop.pro/mcp
 
 ## 2. CLI Detection Commands
 
-Check which of the 5 supported local CLIs (`claude`, `codex`, `cursor-agent`, `agy`, `gemini`) are installed on your machine.
+Check which of the 6 supported local CLIs (`claude`, `codex`, `cursor-agent`, `agy`, `gemini`, `opencode`) are installed on your machine.
 
 **macOS / Linux / Git Bash:**
 ```bash
-for c in claude codex cursor-agent agy gemini; do command -v "$c" && echo "$c: installed" || echo "$c: missing"; done
+for c in claude codex cursor-agent agy gemini opencode; do command -v "$c" && echo "$c: installed" || echo "$c: missing"; done
 ```
 
 **Windows PowerShell:**
 ```powershell
-foreach ($c in 'claude','codex','cursor-agent','agy','gemini') { if (Get-Command $c -ErrorAction SilentlyContinue) { "$c`: installed" } else { "$c`: missing" } }
+foreach ($c in 'claude','codex','cursor-agent','agy','gemini','opencode') { if (Get-Command $c -ErrorAction SilentlyContinue) { "$c`: installed" } else { "$c`: missing" } }
 ```
 
 **Windows Command Prompt (CMD):**
 ```bat
-for %c in (claude codex cursor-agent agy gemini) do @where.exe %c >nul 2>&1 && echo %c: installed || echo %c: missing
+for %c in (claude codex cursor-agent agy gemini opencode) do @where.exe %c >nul 2>&1 && echo %c: installed || echo %c: missing
 ```
 
 ---
@@ -143,6 +144,7 @@ All flags go **before** any trailing `-p` flag so no CLI reads a flag as prompt 
 | `cursor-agent` | Cursor Agent CLI | `cursor-agent -p` | `--model <name>` | `--force --approve-mcps --trust` | Auto-approve off |
 | `agy` | Antigravity CLI | `agy -p` | *(none)* | `--dangerously-skip-permissions` | Auto-approve off |
 | `gemini` | Gemini CLI | `gemini -p` | `--model <name>` | `--yolo` | Auto-approve off |
+| `opencode` | OpenCode CLI | `opencode run` | `--model <name>` | *(none)* | Auto-approve off |
 
 **Manual worker examples (safe default, auto-approve off):**
 ```bash
@@ -151,6 +153,7 @@ codex exec --sandbox read-only "Read .praxloop.json and execute praxloop_worker 
 cursor-agent -p "Read .praxloop.json and execute praxloop_worker for task T1 (role=coding)."
 agy -p "Read .praxloop.json and execute praxloop_worker for task T1 (role=coding)."
 gemini -p "Read .praxloop.json and execute praxloop_worker for task T1 (role=research)."
+opencode run "Read .praxloop.json and execute praxloop_worker for task T1 (role=coding)."
 ```
 
 **Local image hash and read-only `git status --short` check (for visual review and child review tasks):**
@@ -173,7 +176,7 @@ git status --short && npx praxloop hash .praxloop/visual-review/round-1/frame-1.
 2. **`praxloop_resume`** - Resume an existing project or apply a mid-loop change on the same tracker link.
    - `project_token` *(optional)*: Project token (reads `.praxloop.json` if omitted).
    - `instructions` *(optional)*: Plain-English instruction mapped to `control_project`.
-   - `use` *(optional)*: `claude`, `codex`, `cursor-agent`, `agy`, `gemini`, `plan_review`, `visual_review`, `infinite_loop`, `reasoning`, `skills`, `research`, `prep`.
+   - `use` *(optional)*: `claude`, `codex`, `cursor-agent`, `agy`, `gemini`, `opencode`, `plan_review`, `visual_review`, `infinite_loop`, `reasoning`, `skills`, `research`, `prep`.
    - `skip` *(optional)*: `skills`, `research`, `prep`, `plan_review`, `visual_review`, `infinite_loop`, `uat`, `multi_cli`, `reasoning`.
    - `rules` *(optional)*: New or updated custom rules.
    - `routing` *(optional)*: Model routing updates by role.
@@ -222,7 +225,7 @@ During the initial setup interview, only `pause` and `continue` are allowed. Cor
 | `reset_task_lease` | `task_code` | `"Reset the Praxloop task lease for task T2 because that worker stalled."` |
 | `reset_setup` | Requires `user_explicitly_requested: true` and `user_message_quote` (2 to 500 chars); optional `rerun_prep: true`; keeps the same `project_token`, `view_id`, and history, then returns to the saved phase | `"Re-run the Praxloop setup interview from scratch on this project using control_project reset_setup with rerun_prep true, keep the same token and view_id, ask each question one by one, and continue."` |
 | `new_cycle` | `goal_update`, `reason`, `rescan` (`true`/`false`), `rollback_to_sha`, `rollback_to_tag` | `"Start a new Praxloop cycle on this finished project for RC2 to polish the HUD and lighting, keeping the same project tracker."` / `"Start a new Praxloop cycle and roll back safely to tag praxloop/M2-passed."` |
-| `report_cooldown` | `cooldown_agent` (`claude`, `codex`, `cursor-agent`, `agy`, `gemini`, `all`), `cooldown_reset_at` (ISO-8601 UTC or `null`), `cooldown_reason`, `failover_agent` | `"Report a runner quota cooldown for claude failing over to codex until the parsed reset timestamp."` |
+| `report_cooldown` | `cooldown_agent` (`claude`, `codex`, `cursor-agent`, `agy`, `gemini`, `opencode`, `all`), `cooldown_reset_at` (ISO-8601 UTC or `null`), `cooldown_reason`, `failover_agent` | `"Report a runner quota cooldown for claude failing over to opencode until the parsed reset timestamp."` |
 | `clear_cooldown` | *(none)* | `"Clear the active runner cooldown banner on this Praxloop project."` |
 
 ---
@@ -247,11 +250,11 @@ Praxloop drives most of these automatically once a project starts. Use any promp
 ### Build, Live Check & Visual Review
 10. **`submit_milestone_build`** *(optional `git_commit_sha`, `git_tag`, `strategy_reset`)* - `"Build the active milestone, record the git checkpoint SHA and tag if in a git repo, and call Praxloop submit_milestone_build."`
 11. **`submit_live_verification`** *(optional `git_commit_sha`, `git_tag`, `strategy_reset`, plus `target_fps`, `p95_frame_ms`, `max_frame_ms` on games)* - `"Run the project for real, check every requirement on the active milestone, record target_fps/p95_frame_ms/max_frame_ms for games, and call Praxloop submit_live_verification."`
-12. **`submit_visual_review`** *(optional `reference_files` under `.praxloop/references/`, `previous_round_comparison` on Round 2+, `pixel_diff_percent` / `changed_pixels_count`, `target_fps` / `p95_frame_ms` / `max_frame_ms` on games, and `{ path, size_bytes, sha256 }` in `inspected_files`)* - `"Run the Praxloop visual review: capture burst frames, run npx praxloop hash on inspected_files and .praxloop/references/, compare against references and the previous round, and call submit_visual_review."`
+12. **`submit_visual_review`** *(optional `reference_files` up to 25 local files under `.praxloop/references/`, `previous_round_comparison` on Round 2+, `pixel_diff_percent` / `changed_pixels_count`, `target_fps` / `p95_frame_ms` / `max_frame_ms` on games, and `{ path, size_bytes, sha256 }` in `inspected_files`)* - `"Run the Praxloop visual review: capture burst frames, run npx praxloop hash on inspected_files and .praxloop/references/, compare against references and the previous round, and call submit_visual_review."`
 
 ### Bugs & Reopening
 13. **`report_bug`** *(`severity`: `P0`, `P1`, `P2`, `P3`; also reopens finished projects on the same link)* - `"Report a P1 bug in Praxloop: the start button clips off-screen on mobile."`
-14. **`submit_bug_fix`** *(optional `strategy_reset` when stuck-loop recovery is required)* - `"Fix BUG-001, explain a concrete strategy_reset comparing two root causes if prompted, verify the regression test passes, and call Praxloop submit_bug_fix."`
+14. **`submit_bug_fix`** *(requires passing `regression_test_output` proof on `P0`/`P1` bugs and rejects deleting or commenting out broken paths; optional `strategy_reset` when stuck-loop recovery is required)* - `"Fix BUG-001 at the root cause, verify the regression test passes with full regression_test_output, and call Praxloop submit_bug_fix."`
 
 ### Credentials Pause & Resume
 15. **`request_credentials`** - `"When a milestone needs DISCORD_TOKEN, call Praxloop request_credentials and finish offline milestones first."`
@@ -269,7 +272,7 @@ Praxloop drives most of these automatically once a project starts. Use any promp
 
 ---
 
-## 8. Read-Only Resource URIs (5)
+## 8. Read-Only Resource URIs (5 Templates + 1 UI Resource)
 
 Ask your agent: *"Read the Praxloop state (or docs, bugs, traceability, tasks) resource for this project."*
 
@@ -278,3 +281,4 @@ Ask your agent: *"Read the Praxloop state (or docs, bugs, traceability, tasks) r
 - `praxloop://project/{token}/bugs` - Open and closed bugs with severity and fix status.
 - `praxloop://project/{token}/traceability` - Requirements mapped to milestones and verification results.
 - `praxloop://project/{token}/tasks` - Multi-CLI task board, registered workers, and active leases.
+- `ui://praxloop/tracker.html` - Read-only MCP App mini progress card (`mimeType: "text/html;profile=mcp-app"`) attached to `start_project`, `get_next_step`, `get_project_report`, and `submit_milestone_build`.

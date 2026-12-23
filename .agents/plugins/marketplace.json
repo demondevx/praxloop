@@ -6,6 +6,7 @@
   "plugins": [
     {
       "name": "praxloop",
+      "version": "1.7.0",
       "source": {
         "source": "local",
         "path": "./"

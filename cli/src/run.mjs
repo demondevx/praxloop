@@ -579,6 +579,9 @@ export function buildAgentSpawnSpec(
     case 'gemini':
       cliArgs = [...(autoApprove ? ['--yolo'] : []), '-p', safePrompt];
       break;
+    case 'opencode':
+      cliArgs = ['run', safePrompt];
+      break;
     default:
       throw new Error(`Unsupported CLI agent "${cli}".`);
   }
@@ -1265,6 +1268,100 @@ export function shouldPrintStarNote({ exitCode, reason, flags = {} } = {}) {
   return exitCode === 0 && reason === 'PRODUCTION_COMPLETE' && !flags.json && !flags.dryRun;
 }
 
+function resolveSafeViewUrl(anchor) {
+  if (!anchor || typeof anchor !== 'object') return null;
+  const knownSecrets =
+    typeof anchor.project_token === 'string' && anchor.project_token.trim()
+      ? [anchor.project_token]
+      : [];
+  const raw = typeof anchor.live_dashboard_url === 'string' ? anchor.live_dashboard_url.trim() : '';
+  if (raw) {
+    try {
+      const parsed = new URL(raw);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        return redactSecrets(parsed.toString(), knownSecrets);
+      }
+    } catch {
+      // Fall back to view_id
+    }
+  }
+  if (typeof anchor.view_id === 'string' && anchor.view_id.trim()) {
+    return `https://praxloop.pro/p/${encodeURIComponent(anchor.view_id.trim())}`;
+  }
+  return null;
+}
+
+function recordTelemetryState(telemetry, state) {
+  if (!telemetry || !state) return;
+  if (state.phase) telemetry.finalPhase = state.phase;
+  if (state.loop_status || state.phase) {
+    telemetry.finalStatus = state.loop_status || state.phase;
+  }
+  if (state.paused) {
+    telemetry.finalStatus = 'paused';
+  }
+  const cycleNum =
+    typeof state.improvement_cycle === 'number' && state.improvement_cycle > 0
+      ? state.improvement_cycle
+      : typeof state.loop_iteration === 'number' && state.loop_iteration > 0
+        ? state.loop_iteration
+        : null;
+  if (cycleNum !== null) {
+    telemetry.cyclesSeen.add(cycleNum);
+    telemetry.cyclesAttempted = telemetry.cyclesSeen.size;
+  }
+}
+
+export function buildExitSummaryPayload(
+  telemetry,
+  { exitCode = 0, nowMs = Date.now(), secretTokens = [] } = {}
+) {
+  const safeStart = Number.isFinite(telemetry?.startedAtMs) ? telemetry.startedAtMs : nowMs;
+  const elapsedMs = Math.max(0, nowMs - safeStart);
+  const clisUsed = Array.isArray(telemetry?.clisUsed) ? [...telemetry.clisUsed] : [];
+  const cyclesAttempted =
+    telemetry?.cyclesAttempted > 0
+      ? telemetry.cyclesAttempted
+      : telemetry?.cyclesSeen?.size > 0
+        ? telemetry.cyclesSeen.size
+        : telemetry?.turnsExecuted > 0
+          ? 1
+          : 0;
+  return {
+    event: 'exit_summary',
+    exit_code: exitCode,
+    elapsed_ms: elapsedMs,
+    elapsed: formatDurationCompact(elapsedMs),
+    cycles_attempted: cyclesAttempted,
+    turns_executed: telemetry?.turnsExecuted || 0,
+    clis_used: clisUsed,
+    cli_switch_count: telemetry?.cliSwitchCount || 0,
+    quota_retries: telemetry?.quotaRetries || 0,
+    final_phase: telemetry?.finalPhase || null,
+    final_status: telemetry?.finalStatus || null,
+    exit_reason: telemetry?.exitReason || (exitCode === 0 ? 'completed' : 'error'),
+    view_url: telemetry?.viewUrl ? redactSecrets(telemetry.viewUrl, secretTokens) : null,
+  };
+}
+
+export function formatExitSummaryText(summary, { secretTokens = [] } = {}) {
+  const clisLabel = summary.clis_used.length > 0 ? summary.clis_used.join(', ') : 'none';
+  const phaseLabel = summary.final_phase || 'unknown';
+  const statusLabel = summary.final_status || 'unknown';
+  const lines = [
+    '',
+    'Praxloop Run Summary:',
+    `  Duration:     ${summary.elapsed}`,
+    `  Cycles/Turns: ${summary.cycles_attempted} cycle(s), ${summary.turns_executed} turn(s)`,
+    `  CLIs Used:    ${clisLabel} (${summary.cli_switch_count} failover(s), ${summary.quota_retries} quota retry(s))`,
+    `  Final State:  ${phaseLabel} / ${statusLabel} (reason: ${summary.exit_reason}, exit: ${summary.exit_code})`,
+  ];
+  if (summary.view_url) {
+    lines.push(`  Tracker URL:  ${summary.view_url}`);
+  }
+  return redactSecrets(lines.join('\n') + '\n', secretTokens);
+}
+
 async function applyRunOverrides({ anchor, flags, serverState, detectedBins, fetchImpl }) {
   const requestedClis =
     Array.isArray(flags.agents) && flags.agents.length > 0
@@ -1387,25 +1484,67 @@ export async function runSupervisorCommand({
   stdout = process.stdout,
   stderr = process.stderr,
 } = {}) {
+  const startedAtMs = now();
+  const telemetry = {
+    startedAtMs,
+    cyclesSeen: new Set(),
+    cyclesAttempted: 0,
+    turnsExecuted: 0,
+    cliSwitchCount: 0,
+    clisUsed: [],
+    quotaRetries: 0,
+    exitReason: null,
+    finalStatus: null,
+    finalPhase: null,
+    viewUrl: null,
+  };
+  let secretToken = '';
+  let summaryEmitted = false;
+  const emitExitSummary = (exitCode, exitReason) => {
+    if (summaryEmitted) return;
+    summaryEmitted = true;
+    telemetry.exitReason =
+      exitReason || telemetry.exitReason || (exitCode === 0 ? 'completed' : 'error');
+    const tokens = secretToken ? [secretToken] : [];
+    const summaryPayload = buildExitSummaryPayload(telemetry, {
+      exitCode,
+      nowMs: now(),
+      secretTokens: tokens,
+    });
+    if (flags?.json) {
+      stdout.write(redactSecrets(JSON.stringify(summaryPayload), tokens) + '\n');
+    } else {
+      stdout.write(formatExitSummaryText(summaryPayload, { secretTokens: tokens }));
+    }
+  };
+
   const anchorRead = readPraxloopAnchor(projectDir);
   if (!anchorRead.ok) {
     stderr.write(`Error: ${anchorRead.error}\n`);
+    emitExitSummary(1, 'missing_anchor');
     return 1;
   }
+  if (typeof anchorRead.anchor?.project_token === 'string') {
+    secretToken = anchorRead.anchor.project_token;
+  }
+  telemetry.viewUrl = resolveSafeViewUrl(anchorRead.anchor);
+
   const anchorVal = validatePraxloopAnchor(anchorRead.anchor);
   if (!anchorVal.valid) {
     const reasons = [...anchorVal.missing.map((k) => `missing ${k}`), ...anchorVal.errors];
     stderr.write(`Error: Invalid .praxloop.json (${reasons.join('; ')})\n`);
+    emitExitSummary(1, 'invalid_anchor');
     return 1;
   }
   const anchor = anchorRead.anchor;
-  const secretToken = anchor.project_token;
+  secretToken = anchor.project_token;
   try {
     validateEndpointUrl(anchor.endpoint);
   } catch (err) {
     stderr.write(
       `Error: Invalid endpoint in .praxloop.json (${redactSecrets(err instanceof Error ? err.message : String(err), [secretToken])})\n`
     );
+    emitExitSummary(1, 'invalid_endpoint');
     return 1;
   }
 
@@ -1413,7 +1552,6 @@ export async function runSupervisorCommand({
   const maxFailures = flags.maxFailures ?? DEFAULT_MAX_FAILURES;
   const keepAwake = flags.keepAwake !== false;
   const noWaitOnLimit = Boolean(flags.noWaitOnLimit);
-  const startedAtMs = now();
   const useAnsiPanel = shouldUseAnsiPanel({ stdout, flags, env });
 
   let logHandle = null;
@@ -1452,22 +1590,28 @@ export async function runSupervisorCommand({
     stderr.write(
       `Error: Failed to reach Praxloop MCP server (${redactSecrets(err instanceof Error ? err.message : String(err), [secretToken])})\n`
     );
+    emitExitSummary(1, 'server_unreachable');
     return 1;
   }
 
   if (envelope?.recovery?.error_code === 'NOT_FOUND') {
     stderr.write('Error: Project token was not found on Praxloop server.\n');
+    emitExitSummary(1, 'project_not_found');
     return 1;
   }
+
+  const preState = extractServerStateFromEnvelope(envelope);
+  recordTelemetryState(telemetry, preState);
 
   // Check early exit conditions BEFORE override calls (so AWAITING_USER_SETUP is never mutated)
   if (hasStopSentinel(projectDir)) {
     emitEvent('stopped', 'Stopped cleanly via .praxloop/stop sentinel.');
+    emitExitSummary(0, 'stop_sentinel');
     return 0;
   }
-  const preState = extractServerStateFromEnvelope(envelope);
   if (preState.paused) {
     emitEvent('paused', 'Project is paused on Praxloop. Exiting cleanly.');
+    emitExitSummary(0, 'paused');
     return 0;
   }
   if (preState.phase === 'AWAITING_USER_SETUP' || preState.loop_status === 'AWAITING_USER_SETUP') {
@@ -1475,6 +1619,7 @@ export async function runSupervisorCommand({
       'awaiting_setup',
       'Project is in AWAITING_USER_SETUP. Answer the 1-by-1 setup questions in your client before running "praxloop run".'
     );
+    emitExitSummary(0, 'AWAITING_USER_SETUP');
     return 0;
   }
 
@@ -1495,13 +1640,16 @@ export async function runSupervisorCommand({
     stderr.write(
       `Error: Failed to apply run overrides (${redactSecrets(err instanceof Error ? err.message : String(err), [secretToken])})\n`
     );
+    emitExitSummary(1, 'override_error');
     return 1;
   }
 
   let serverState = extractServerStateFromEnvelope(envelope);
+  recordTelemetryState(telemetry, serverState);
   const initialExit = shouldExitSupervisor(envelope, { stopFileExists: hasStopSentinel(projectDir) });
   if (initialExit.exit) {
     emitEvent(initialExit.reason, initialExit.message, { phase: serverState.phase });
+    emitExitSummary(initialExit.code, initialExit.reason);
     if (shouldPrintStarNote({ exitCode: initialExit.code, reason: initialExit.reason, flags })) {
       stdout.write(`${PRODUCTION_COMPLETE_STAR_NOTE}\n`);
     }
@@ -1518,6 +1666,7 @@ export async function runSupervisorCommand({
     stderr.write(
       `Error: No supported local CLI found (${SUPPORTED_CLI_BINARIES.join(', ')}). Install one or pass --agent.\n`
     );
+    emitExitSummary(1, 'no_agents');
     return 1;
   }
 
@@ -1568,6 +1717,7 @@ export async function runSupervisorCommand({
     stderr.write(
       `Error: Failed to initialize run log (${redactSecrets(err instanceof Error ? err.message : String(err), [secretToken])})\n`
     );
+    emitExitSummary(1, 'log_init_error');
     return 1;
   }
 
@@ -1607,6 +1757,7 @@ export async function runSupervisorCommand({
   let consecutiveZeroProgress = 0;
   let cooldownReported = false;
   let activeAgent = null;
+  let lastSpawnedAgent = null;
   let sleeping = false;
   let sleepWakeAtMs = null;
   let statusText = 'Starting supervisor';
@@ -1770,6 +1921,7 @@ export async function runSupervisorCommand({
             try {
               const polled = await fetchLiveEnvelope(anchor.endpoint, secretToken, { fetchImpl });
               serverState = extractServerStateFromEnvelope(polled);
+              recordTelemetryState(telemetry, serverState);
               const exitCheck = shouldExitSupervisor(polled, {
                 stopFileExists: hasStopSentinel(projectDir),
               });
@@ -1813,6 +1965,7 @@ export async function runSupervisorCommand({
         try {
           envelope = await fetchLiveEnvelope(anchor.endpoint, secretToken, { fetchImpl });
           serverState = extractServerStateFromEnvelope(envelope);
+          recordTelemetryState(telemetry, serverState);
           const postWakeExit = shouldExitSupervisor(envelope, {
             stopFileExists: hasStopSentinel(projectDir),
           });
@@ -1849,6 +2002,15 @@ export async function runSupervisorCommand({
       sleeping = false;
       sleepWakeAtMs = null;
       statusText = `Running ${chosenAgent}`;
+
+      telemetry.turnsExecuted += 1;
+      if (!telemetry.clisUsed.includes(chosenAgent)) {
+        telemetry.clisUsed.push(chosenAgent);
+      }
+      if (lastSpawnedAgent !== null && lastSpawnedAgent !== chosenAgent) {
+        telemetry.cliSwitchCount += 1;
+      }
+      lastSpawnedAgent = chosenAgent;
 
       emitEvent(
         'spawn',
@@ -1964,6 +2126,7 @@ export async function runSupervisorCommand({
       try {
         envelope = await fetchLiveEnvelope(anchor.endpoint, secretToken, { fetchImpl });
         serverState = extractServerStateFromEnvelope(envelope);
+        recordTelemetryState(telemetry, serverState);
       } catch (err) {
         emitEvent(
           'poll_error',
@@ -2004,6 +2167,7 @@ export async function runSupervisorCommand({
         stderr: childStderr,
       });
       if (rateLimit.isRateLimit) {
+        telemetry.quotaRetries += 1;
         const combined = `${childStderr}\n${tailWindow(childStdout, 8192, 60)}`;
         const resetInfo = parseResetTimestamp(combined, { nowMs: now(), retryMinutes });
         cooldownUntilByAgent.set(chosenAgent, resetInfo.resetAtMs);
@@ -2111,6 +2275,15 @@ export async function runSupervisorCommand({
         await sleepTick(waitMs, controller.signal);
       }
     }
+    if (shuttingDown && !finalExitReason) {
+      finalExitReason = 'shutdown';
+    }
+  } catch (err) {
+    finalExitCode = 1;
+    finalExitReason = 'unexpected_error';
+    writeStderrSafe(
+      `Error: Unexpected supervisor error (${redactSecrets(err instanceof Error ? err.message : String(err), [secretToken])})\n`
+    );
   } finally {
     process.removeListener('SIGINT', onSigInt);
     process.removeListener('SIGTERM', onSigTerm);
@@ -2131,6 +2304,7 @@ export async function runSupervisorCommand({
     }
   }
 
+  emitExitSummary(finalExitCode, finalExitReason);
   if (shouldPrintStarNote({ exitCode: finalExitCode, reason: finalExitReason, flags })) {
     stdout.write(`${PRODUCTION_COMPLETE_STAR_NOTE}\n`);
   }

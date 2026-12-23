@@ -1,6 +1,6 @@
 # Project Types and Runtime Checks
 
-Praxloop supports **8 project types** (`domain_pack`). When you omit `domain_pack` in `start_project`, Praxloop picks the closest match automatically from your goal, stack, and files.
+Praxloop works on any codebase or creative and engineering workflow through **8 project types** (`domain_pack`): **7 specialized check packs + General Projects & Custom Workflows fallback**. This covers web apps, APIs, bots, 2D and 3D games, mobile and desktop apps, CLIs and libraries, video creation and editing (such as HyperFrames, Remotion, and FFmpeg), automation pipelines, data and ML workflows, and custom builds. When you omit `domain_pack` in `start_project`, Praxloop picks the closest match automatically from your goal, stack, and files.
 
 ---
 
@@ -15,21 +15,23 @@ Praxloop supports **8 project types** (`domain_pack`). When you omit `domain_pac
 | `game_2d` | 2D games, Phaser, PixiJS, Pygame, HTML5 Canvas, platformers, roguelikes |
 | `mobile_desktop` | iOS, Android, React Native, Flutter, Electron, Tauri, Swift, Kotlin |
 | `cli_library` | CLI tools, npm packages, SDKs, libraries, crates, Python packages, TUIs |
-| `general` | Scripts, utilities, and anything outside the specialized categories above |
+| `general` | **General Projects & Custom Workflows:** video creation and editing (HyperFrames, Remotion, FFmpeg), automation pipelines, data/ML jobs, scripts, and custom workflows |
 
 ---
 
-## Planning Documents
+## Planning Documents & Cycle-1 Depth Gate
 
 Every project starts with five core planning docs:
 
 - `PRD`: Product scope and numbered requirements (`REQ-001`, `REQ-002`, ...) with measurable acceptance criteria
-- `TRD`: Technical design and dependencies
-- `ARCHITECTURE`: System layout and component boundaries
-- `MILESTONE_PLAN`: Ordered build milestones linked to requirements
-- `LIVE_TEST_PLAN`: Concrete runtime checks to run on each milestone
+- `TRD`: Technical design, interfaces, schemas, validation, and error handling
+- `ARCHITECTURE`: System layout, modules, data flow, and component boundaries
+- `MILESTONE_PLAN`: Ordered build milestones, target files, and verification gates linked to requirements
+- `LIVE_TEST_PLAN`: Concrete runnable test commands, live checks, and edge cases per milestone
 
-Three additional document types are supported when applicable: `EXISTING_AUDIT` (codebase audit notes from discovery), `SKILLS_PLAN` (selected skills from `PHASE_0B_PREP`, size-capped), and `RESEARCH_BRIEF` (web research sources and takeaways from `PHASE_0B_PREP`, size-capped).
+Three additional document types are supported when applicable: `EXISTING_AUDIT` (codebase audit notes, inspected files, gaps, and constraints from discovery), `SKILLS_PLAN` (selected skills from `PHASE_0B_PREP`, size-capped), and `RESEARCH_BRIEF` (web research sources and takeaways from `PHASE_0B_PREP`, size-capped).
+
+On **Cycle 1**, `submit_blueprint` (and `submit_discovery` whenever `existing_docs` are provided; greenfield projects with no pre-existing docs pass cleanly) enforces structural depth across major docs: at least **3 `##` subsections**, at least **1 concrete Markdown list or table**, substantial non-whitespace length, doc-type-specific substance, and zero `TBD` / `basic setup` / placeholder filler. On **Cycle 2+**, concise incremental delta doc updates pass quickly without slowing the Infinite Loop.
 
 Specialized project types include targeted sections:
 
@@ -184,8 +186,9 @@ Select any of the **7 starter rule packs** during `submit_setup` (`user_rules_in
 
 ---
 
-## Reference Images (`.praxloop/references/`), Before/After & Visual Anti-Cheat
+## Reference Files (`.praxloop/references/`), Before/After & Visual Anti-Cheat
 
-- **User Reference Images (`.praxloop/references/`):** Created automatically during `npx praxloop init`, `start_project`, and `submit_discovery` if absent (never deleting existing files). Place up to 10 `.png`, `.jpg`/`.jpeg`, or `.webp` inspiration or art-direction reference images under `.praxloop/references/` in your workspace root; `PHASE_2B_VISUAL_REVIEW` scans `.praxloop/references/` automatically and compares live captures side-by-side against `reference_files` (compute hashes with `npx praxloop hash`) using original assets only.
+- **Local-Only Reference Files (`.praxloop/references/`):** Created automatically during `npx praxloop init`, `start_project`, and `submit_discovery` if absent (never deleting existing files). Place up to **25 local files** in `.praxloop/references/` across images (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.svg` up to 25 MB), videos (`.mp4`, `.webm`, `.mov`, `.mkv` up to 250 MB), and documents (`.txt`, `.md`, `.pdf`, `.json` up to 25 MB). Agents scan and read `.praxloop/references/` locally across discovery, blueprint, `PHASE_2B_VISUAL_REVIEW`, and `PHASE_4_LOOP_IMPROVEMENT` (compute hashes with `npx praxloop hash`). Reference files stay strictly on disk and are never uploaded to Praxloop servers; traversal (`..`), `.env*`, `.git/`, and script/executable paths are rejected.
+- **P0/P1 Bug-Fix Regression Proof & Anti-Deletion:** `submit_bug_fix` requires explicit passing `regression_test_output` on `P0` and `P1` bugs (`P2` and `P3` remain backward-compatible) and rejects fixes that delete, `.skip`, or comment out the broken path instead of fixing the root cause.
 - **Before/After Round Comparison (`previous_round_comparison`):** On Round 2+ (or Cycle 2+) non-displayless visual reviews, `submit_visual_review` requires `previous_round_comparison` (`compared_against`, `improved_items`, `regressed_areas`, and optional `reference_alignment_notes`). Any unresolved `regressed_areas` block `verdict: "approved"` before Round 3.
 - **Image Integrity & Read-Only Checks:** Non-displayless visual packs require `inspected_files` objects containing `{ path, size_bytes > 0, sha256 }` (64-char hex), at least **2 distinct `sha256` hashes** when `frames_captured_count >= 3`, and positive `pixel_diff_percent` (`> 0` and `<= 100`) or `changed_pixels_count > 0` whenever `pixel_diff_verified` is `true`. Read-only child CLI tasks must also submit `git_status_before` and `git_status_after` (or `not_a_git_repo: true`) to `submit_task_result` to prove zero unauthorized workspace edits outside `.praxloop/visual-review/` and `.praxloop/loop-evidences/`.

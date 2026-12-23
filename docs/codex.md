@@ -12,7 +12,7 @@ Requires Node.js 22 or newer (zero dependencies):
 npx praxloop init --client codex
 ```
 
-`npx praxloop init` creates a `.bak` backup before updating `~/.codex/config.toml`, preserves all existing MCP server blocks, cleans stray `.praxloop*.json` variants, creates `.praxloop/references/`, and adds `.praxloop.json`, `.praxloop-old*.json`, and `.praxloop/` to `.gitignore`.
+`npx praxloop init` creates a `.bak` backup before updating `~/.codex/config.toml`, preserves all existing MCP server blocks, cleans stray `.praxloop*.json` variants, creates `.praxloop/references/` (up to 25 local reference files), adds `.praxloop.json`, `.praxloop-old*.json`, and `.praxloop/` to `.gitignore`, and verifies the live `POST https://praxloop.pro/mcp` handshake (`22` tools ready).
 
 ---
 
@@ -54,11 +54,11 @@ Preview the live 5-tab progress tracker before starting at [https://praxloop.pro
 
 ## Quota-Resilient Supervisor (`npx praxloop run`)
 
-Run Codex unattended across quota resets with automatic multi-CLI failover and the live terminal status box (`0.4.0`):
+Run Codex unattended across quota resets with automatic multi-CLI failover, the live terminal status box, and a clean Morning / Exit Summary (`0.5.0`):
 
 ```bash
 npx praxloop run --agent codex --auto-approve
-npx praxloop run --agents codex,claude,gemini --auto-approve
+npx praxloop run --agents codex,claude,gemini,opencode --auto-approve
 npx praxloop status --live
 ```
 
@@ -66,9 +66,9 @@ Pass `--plain` to disable the live ANSI status box or `--json` for machine-reada
 
 ---
 
-## Multi-CLI Workers, Role Permissions, and Setup (v1.6.0)
+## Multi-CLI Workers, Role Permissions, and Setup (v1.7.0)
 
-- **Server surface:** Connects to **22 tools**, **4 prompts** (`praxloop_build`, `praxloop_resume`, `praxloop_audit`, `praxloop_worker`), and **5 read-only resource templates**.
-- **Codex worker commands:** `codex` is one of the 5 allowlisted local CLIs (`claude`, `codex`, `cursor-agent`, `agy`, `gemini`). Worker commands invoke `codex exec` (adding `--full-auto` only when `cli_auto_approve` is explicitly opted in for the `coding` role, and adding `--sandbox read-only` during read-only roles and `PHASE_1B_PLAN_REVIEW`).
+- **Server surface:** Connects to **22 tools**, **4 prompts** (`praxloop_build`, `praxloop_resume`, `praxloop_audit`, `praxloop_worker`), **5 read-only resource templates**, and `ui://praxloop/tracker.html`.
+- **Codex worker commands:** `codex` is one of the 6 allowlisted local CLIs (`claude`, `codex`, `cursor-agent`, `agy`, `gemini`, `opencode`). Worker commands invoke `codex exec` (adding `--full-auto` only when `cli_auto_approve` is explicitly opted in for the `coding` role, and adding `--sandbox read-only` during read-only roles and `PHASE_1B_PLAN_REVIEW`).
 - **1-by-1 setup & local prefs:** New projects run a 1-by-1 setup interview (`Deny`, `Allow`, `Always allow`, `Always deny`). Persistent choices stay strictly local in `~/.praxloop-prefs.json` (manage locally with `npx praxloop prefs`).
 - **Mid-loop control:** Use `praxloop_resume` with optional `instructions`, `use`, `skip`, `rules`, or `routing` arguments to call `control_project` before continuing.

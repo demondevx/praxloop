@@ -8,14 +8,23 @@ import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { runCli } from '../src/commands.mjs';
+import {
+  getMaxLocalEvidenceBytesForPath,
+  MAX_LOCAL_EVIDENCE_BYTES,
+  MAX_VIDEO_EVIDENCE_BYTES,
+  runCli,
+} from '../src/commands.mjs';
 import {
   CLAUDE_CODE_ADD_CMD,
   cleanPraxloopConfigs,
+  detectInstalledClientTargets,
+  inspectPraxloopConfigHygiene,
   maskProjectToken,
   mergeCodexTomlConfig,
   mergeJsonMcpConfig,
   PRAXLOOP_MCP_URL,
+  SUPPORTED_CLI_BINARIES,
+  SUPPORTED_CLIENT_TARGETS,
 } from '../src/config.mjs';
 import { evaluateStopHookEnvelope, runStopHook } from '../src/hook.mjs';
 import {
@@ -90,7 +99,7 @@ function readReqBody(req) {
 
 test('--version and help output via CLI entrypoint', () => {
   const ver = execFileSync(process.execPath, [BIN_PATH, '--version'], { encoding: 'utf8' }).trim();
-  assert.equal(ver, '0.4.0');
+  assert.equal(ver, '0.5.0');
 
   const help = execFileSync(process.execPath, [BIN_PATH, 'help'], { encoding: 'utf8' });
   assert.match(help, /praxloop run/);
@@ -106,6 +115,49 @@ test('--version and help output via CLI entrypoint', () => {
   assert.match(help, /praxloop check/);
   assert.match(help, /praxloop hook-stop/);
 });
+
+function makeOfflineFetch() {
+  return async () => {
+    throw new Error('offline in test');
+  };
+}
+
+function makeMockMcpHandshakeFetch({ version = '1.7.0', toolCount = 22, sse = false } = {}) {
+  return async (url, init = {}) => {
+    const body = JSON.parse(String(init.body || '{}'));
+    let rpcPayload;
+    if (body.method === 'initialize') {
+      rpcPayload = {
+        jsonrpc: '2.0',
+        id: body.id,
+        result: {
+          protocolVersion: '2025-03-26',
+          capabilities: { tools: {} },
+          serverInfo: { name: 'praxloop', version },
+        },
+      };
+    } else if (body.method === 'tools/list') {
+      const tools = Array.from({ length: toolCount }, (_, idx) => ({
+        name: `tool_${idx + 1}`,
+        description: 'Mock tool',
+        inputSchema: { type: 'object' },
+      }));
+      rpcPayload = { jsonrpc: '2.0', id: body.id, result: { tools } };
+    } else {
+      rpcPayload = { jsonrpc: '2.0', id: body.id, result: {} };
+    }
+    if (sse) {
+      return new Response(`event: message\ndata: ${JSON.stringify(rpcPayload)}\n\n`, {
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
+      });
+    }
+    return new Response(JSON.stringify(rpcPayload), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  };
+}
 
 test('mergeJsonMcpConfig preserves existing top-level keys and servers', () => {
   const existing = JSON.stringify({
@@ -186,6 +238,7 @@ test('init creates .bak backups, preserves existing MCP servers, updates TOML/JS
       homeDir,
       platform: 'win32',
       env: { PATH: '', APPDATA: path.join(homeDir, 'AppData', 'Roaming') },
+      fetchImpl: makeOfflineFetch(),
     }
   );
 
@@ -235,7 +288,7 @@ test('init creates .bak backups, preserves existing MCP servers, updates TOML/JS
   // .praxloop/references/ and README.txt auto-created
   const refsReadmePath = path.join(projectDir, '.praxloop', 'references', 'README.txt');
   assert.equal(fs.existsSync(refsReadmePath), true);
-  assert.match(fs.readFileSync(refsReadmePath, 'utf8'), /up to 10/i);
+  assert.match(fs.readFileSync(refsReadmePath, 'utf8'), /up to 25/i);
 
   // Drop a user file in references/ and ensure re-running init preserves it
   const userRefFile = path.join(projectDir, '.praxloop', 'references', 'mood.png');
@@ -248,6 +301,7 @@ test('init creates .bak backups, preserves existing MCP servers, updates TOML/JS
     cwd: projectDir,
     homeDir,
     env: { PATH: '' },
+    fetchImpl: makeOfflineFetch(),
   });
   assert.equal(code2, 0);
   const gitignoreLines2 = fs
@@ -277,6 +331,7 @@ test('init supports interactive client selection and executes claude mcp add whe
     cwd: projectDir,
     homeDir,
     env: { PATH: binDir, PATHEXT: '.CMD;.EXE' },
+    fetchImpl: makeOfflineFetch(),
     execImpl: (cmd, args) => {
       execCalls.push([cmd, ...args]);
       return { status: 0, stdout: '', stderr: '' };
@@ -315,6 +370,7 @@ test('config hygiene deletes unrelated variants, preserves rules files, and arch
     cwd: projectDir,
     homeDir,
     env: { PATH: '' },
+    fetchImpl: makeOfflineFetch(),
   });
   assert.equal(code, 0, err.read());
 
@@ -368,6 +424,7 @@ test('init --hook and --global-hook write hook script, create .bak backups, merg
     cwd: projectDir,
     homeDir,
     env: { PATH: '' },
+    fetchImpl: makeOfflineFetch(),
   });
   assert.equal(code, 0, err.read());
 
@@ -388,6 +445,7 @@ test('init --hook and --global-hook write hook script, create .bak backups, merg
     cwd: projectDir,
     homeDir,
     env: { PATH: '' },
+    fetchImpl: makeOfflineFetch(),
   });
   assert.equal(code2, 0);
   assert.equal(fs.existsSync(`${hookScriptPath}.bak`), true);
@@ -403,6 +461,7 @@ test('init --hook and --global-hook write hook script, create .bak backups, merg
     cwd: projectDir,
     homeDir: globalHome,
     env: { PATH: '' },
+    fetchImpl: makeOfflineFetch(),
   });
   assert.equal(code3, 0);
   const globalSettings = JSON.parse(
@@ -572,6 +631,7 @@ test('installed .claude/hooks/praxloop-stop.mjs script blocks/allows via real HT
     cwd: projectDir,
     homeDir,
     env: { PATH: '' },
+    fetchImpl: makeOfflineFetch(),
   });
 
   const hookScriptPath = path.join(projectDir, '.claude', 'hooks', 'praxloop-stop.mjs');
@@ -650,7 +710,7 @@ test('installed .claude/hooks/praxloop-stop.mjs script blocks/allows via real HT
 test('doctor verifies Node, .praxloop.json, hygiene, gitignore, references, prefs, Stop hook, and live /healthz + /mcp', async (t) => {
   const { projectDir, homeDir } = makeTempWorkspace(t);
   const secretToken = 'pxl_doctortoken0123456789abcdef0123456789abcdef';
-  let mcpVersion = '1.6.0';
+  let mcpVersion = '1.7.0';
   let mcpToolsCount = 22;
 
   const baseUrl = await startMockServer(t, async (req, res) => {
@@ -713,6 +773,7 @@ test('doctor verifies Node, .praxloop.json, hygiene, gitignore, references, pref
     cwd: projectDir,
     homeDir,
     env: { PATH: '' },
+    fetchImpl: makeOfflineFetch(),
   });
 
   fs.writeFileSync(
@@ -743,7 +804,7 @@ test('doctor verifies Node, .praxloop.json, hygiene, gitignore, references, pref
   assert.equal(report.errors, 0);
   const remoteMcp = report.checks.find((c) => c.name === 'remote_mcp');
   assert.equal(remoteMcp.status, 'ok');
-  assert.equal(remoteMcp.extra.version, '1.6.0');
+  assert.equal(remoteMcp.extra.version, '1.7.0');
   assert.equal(remoteMcp.extra.tool_count, 22);
 
   // Mismatch tool count & stray root file -> exit 1
@@ -1173,6 +1234,7 @@ test('explicit paused:false is not overridden by stop_forbidden_reason text in e
     cwd: projectDir,
     homeDir,
     env: { PATH: '' },
+    fetchImpl: makeOfflineFetch(),
   });
   fs.writeFileSync(
     path.join(projectDir, '.praxloop.json'),
@@ -1202,6 +1264,7 @@ test('Stop hook rejects non-HTTPS non-loopback and link-local endpoints without 
     cwd: projectDir,
     homeDir,
     env: { PATH: '' },
+    fetchImpl: makeOfflineFetch(),
   });
   const hookScriptPath = path.join(projectDir, '.claude', 'hooks', 'praxloop-stop.mjs');
 
@@ -2813,4 +2876,317 @@ test('run falls back cleanly to plain lines on --plain and non-TTY, and suppress
   });
   assert.equal(codePaused, 0);
   assert.equal(outPaused.read().includes(PRODUCTION_COMPLETE_STAR_NOTE), false);
+});
+
+test('v0.5.0: init configures opencode and windsurf targets with .bak backups and live 22-tool MCP handshake', async (t) => {
+  const { projectDir, homeDir, binDir } = makeTempWorkspace(t);
+
+  assert.equal(SUPPORTED_CLI_BINARIES.includes('opencode'), true);
+  assert.equal(SUPPORTED_CLIENT_TARGETS.includes('opencode'), true);
+  assert.equal(SUPPORTED_CLIENT_TARGETS.includes('windsurf'), true);
+
+  // Pre-seed existing configs to verify merge + .bak preservation
+  const openCodePath = path.join(homeDir, '.config', 'opencode', 'opencode.json');
+  fs.mkdirSync(path.dirname(openCodePath), { recursive: true });
+  fs.writeFileSync(
+    openCodePath,
+    JSON.stringify({ theme: 'night', mcp: { existingServer: { type: 'local' } } }, null, 2),
+    'utf8'
+  );
+
+  const windsurfPath = path.join(homeDir, '.codeium', 'windsurf', 'mcp_config.json');
+  fs.mkdirSync(path.dirname(windsurfPath), { recursive: true });
+  fs.writeFileSync(
+    windsurfPath,
+    JSON.stringify({ mcpServers: { other: { serverUrl: 'https://other.example/mcp' } } }, null, 2),
+    'utf8'
+  );
+
+  const fakeOpencode = path.join(binDir, process.platform === 'win32' ? 'opencode.exe' : 'opencode');
+  fs.writeFileSync(fakeOpencode, 'bin', { mode: 0o755 });
+  const detected = detectInstalledClientTargets({
+    projectDir,
+    homeDir,
+    env: { PATH: binDir, PATHEXT: '.EXE;.CMD' },
+  });
+  assert.equal(detected.includes('opencode'), true);
+  assert.equal(detected.includes('windsurf'), true);
+
+  // 1. Plain init with live SSE MCP handshake (22 tools)
+  const out = makeStreamCapture();
+  const err = makeStreamCapture();
+  const code = await runCli(
+    ['init', '--client', 'opencode,windsurf', '--dir', projectDir],
+    {
+      stdout: out.stream,
+      stderr: err.stream,
+      cwd: projectDir,
+      homeDir,
+      env: { PATH: binDir, PATHEXT: '.EXE;.CMD' },
+      fetchImpl: makeMockMcpHandshakeFetch({ version: '1.7.0', toolCount: 22, sse: true }),
+    }
+  );
+  assert.equal(code, 0, err.read());
+  assert.equal(fs.existsSync(`${openCodePath}.bak`), true);
+  assert.equal(fs.existsSync(`${windsurfPath}.bak`), true);
+
+  const ocJson = JSON.parse(fs.readFileSync(openCodePath, 'utf8'));
+  assert.equal(ocJson.theme, 'night');
+  assert.deepEqual(ocJson.mcp.existingServer, { type: 'local' });
+  assert.deepEqual(ocJson.mcp.praxloop, {
+    type: 'remote',
+    url: PRAXLOOP_MCP_URL,
+    enabled: true,
+  });
+
+  const wsJson = JSON.parse(fs.readFileSync(windsurfPath, 'utf8'));
+  assert.deepEqual(wsJson.mcpServers.other, { serverUrl: 'https://other.example/mcp' });
+  assert.deepEqual(wsJson.mcpServers.praxloop, { serverUrl: PRAXLOOP_MCP_URL });
+
+  const outText = out.read();
+  assert.match(outText, /Verified live MCP handshake: 22 tools ready at https:\/\/praxloop\.pro\/mcp/);
+  assert.match(outText, /Next step: Paste into OpenCode, Windsurf: "Build <your idea> with Praxloop"/);
+
+  // 2. --json mode emits a single valid JSON object with handshake + starter_prompt and zero plain banners
+  const jsonOut = makeStreamCapture();
+  const jsonErr = makeStreamCapture();
+  const jsonCode = await runCli(
+    ['init', '--client', 'opencode', '--json', '--dir', projectDir],
+    {
+      stdout: jsonOut.stream,
+      stderr: jsonErr.stream,
+      cwd: projectDir,
+      homeDir,
+      env: { PATH: '' },
+      fetchImpl: makeMockMcpHandshakeFetch({ version: '1.7.0', toolCount: 22, sse: false }),
+    }
+  );
+  assert.equal(jsonCode, 0, jsonErr.read());
+  const parsed = JSON.parse(jsonOut.read());
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.handshake.ok, true);
+  assert.equal(parsed.handshake.tool_count, 22);
+  assert.equal(parsed.handshake.server_version, '1.7.0');
+  assert.match(parsed.starter_prompt, /^Next step: Paste into OpenCode:/);
+
+  // 3. Offline / wrong tool count fallback is non-fatal and preserves written config files
+  const warnOut = makeStreamCapture();
+  const warnCode = await runCli(['init', '--client', 'windsurf', '--dir', projectDir], {
+    stdout: warnOut.stream,
+    stderr: makeStreamCapture().stream,
+    cwd: projectDir,
+    homeDir,
+    env: { PATH: '' },
+    fetchImpl: makeOfflineFetch(),
+  });
+  assert.equal(warnCode, 0);
+  assert.match(warnOut.read(), /Could not verify live MCP handshake/);
+  assert.match(warnOut.read(), /Next step: Paste into Windsurf:/);
+});
+
+test('v0.5.0: opencode spawn spec, failover, and Morning / Exit Summary across run exit paths without token leakage', async (t) => {
+  const { projectDir, homeDir, binDir } = makeTempWorkspace(t);
+  const secretToken = 'pxl_v050summarysecret0123456789abcdef01234567';
+
+  const ocSpec = buildAgentSpawnSpec('opencode', {
+    prompt: 'Line1\nLine2',
+    resolvedPath: '/usr/local/bin/opencode',
+    platform: 'linux',
+  });
+  assert.equal(ocSpec.shell, false);
+  assert.deepEqual(ocSpec.args, ['run', 'Line1 Line2']);
+
+  makeFakeExecutable(
+    binDir,
+    'claude',
+    `
+    console.error("You've hit your usage limit; try again in 5m");
+    process.exit(1);
+    `
+  );
+  makeFakeExecutable(
+    binDir,
+    'opencode',
+    `
+    import fs from 'node:fs';
+    import path from 'node:path';
+    const anchor = JSON.parse(fs.readFileSync(path.join(process.cwd(), '.praxloop.json'), 'utf8'));
+    if (process.env.OPENCODE_CRASH === '1') {
+      console.error('opencode hard error');
+      process.exit(2);
+    }
+    await fetch(anchor.endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 'opencode-done',
+        method: 'tools/call',
+        params: { name: 'get_next_step', arguments: { project_token: anchor.project_token } },
+      }),
+    });
+    console.log('OpenCode completed run for ' + anchor.project_token);
+    process.exit(0);
+    `
+  );
+
+  let mode = 'running';
+  const baseUrl = await startMockServer(t, async (req, res) => {
+    if (req.url === '/api/runner/status' && req.method === 'POST') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true }));
+      return;
+    }
+    if (req.url === '/mcp' && req.method === 'POST') {
+      const body = JSON.parse(await readReqBody(req));
+      if (body.params?.name === 'get_next_step' && mode === 'running') {
+        mode = 'complete';
+      }
+      const isComplete = mode === 'complete';
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: body.id,
+          result: {
+            structuredContent: {
+              phase: isComplete ? 'PRODUCTION_COMPLETE' : 'PHASE_2_MILESTONE_BUILD',
+              loop_status: isComplete ? 'PRODUCTION_COMPLETE' : 'MUST_CONTINUE',
+              next_required_tool: 'submit_milestone_build',
+              state_snapshot: {
+                project_name: 'OpenCode Failover',
+                loop_iteration: isComplete ? 2 : 1,
+                improvement_cycle: 1,
+                enabled_clis: ['claude', 'opencode'],
+                detected_clis: ['claude', 'opencode'],
+                paused: false,
+              },
+            },
+          },
+        })
+      );
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  writeAnchor(projectDir, baseUrl, secretToken);
+
+  // 1. Clean completion after claude -> opencode failover emits Morning / Exit Summary in plain output
+  mode = 'running';
+  const plainOut = makeStreamCapture();
+  const plainCode = await runCli(
+    ['run', '--dir', projectDir, '--agents', 'claude,opencode', '--no-keep-awake'],
+    {
+      stdout: plainOut.stream,
+      stderr: makeStreamCapture().stream,
+      cwd: projectDir,
+      homeDir,
+      env: { ...process.env, PATH: binDir, PATHEXT: '.CMD;.EXE' },
+    }
+  );
+  assert.equal(plainCode, 0, plainOut.read());
+  const plainText = plainOut.read();
+  assert.match(plainText, /Praxloop Run Summary:/);
+  assert.match(plainText, /CLIs Used:\s+claude, opencode \(1 failover\(s\), 1 quota retry\(s\)\)/);
+  assert.match(plainText, /Final State:\s+PRODUCTION_COMPLETE \/ PRODUCTION_COMPLETE/);
+  assert.match(plainText, /Tracker URL:\s+http:\/\/127\.0\.0\.1:\d+\/p\/view_run_1/);
+  assert.equal(plainText.includes(secretToken), false);
+
+  // 2. --json mode emits structured exit_summary event with zero plain-text banners
+  mode = 'running';
+  const jsonOut = makeStreamCapture();
+  const jsonCode = await runCli(
+    ['run', '--dir', projectDir, '--agents', 'claude,opencode', '--json', '--no-keep-awake'],
+    {
+      stdout: jsonOut.stream,
+      stderr: makeStreamCapture().stream,
+      cwd: projectDir,
+      homeDir,
+      env: { ...process.env, PATH: binDir, PATHEXT: '.CMD;.EXE' },
+    }
+  );
+  assert.equal(jsonCode, 0, jsonOut.read());
+  const jsonEvents = jsonOut
+    .read()
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line));
+  const summaryEvent = jsonEvents.find((e) => e.event === 'exit_summary');
+  assert.ok(summaryEvent);
+  assert.equal(summaryEvent.exit_code, 0);
+  assert.equal(summaryEvent.cli_switch_count, 1);
+  assert.deepEqual(summaryEvent.clis_used, ['claude', 'opencode']);
+  assert.equal(jsonOut.read().includes(secretToken), false);
+
+  // 3. Error exit path also emits Exit Summary with exit_code=1
+  mode = 'running';
+  const errOut = makeStreamCapture();
+  const errCode = await runCli(
+    ['run', '--dir', projectDir, '--agent', 'opencode', '--max-failures', '1', '--no-keep-awake'],
+    {
+      stdout: errOut.stream,
+      stderr: makeStreamCapture().stream,
+      cwd: projectDir,
+      homeDir,
+      env: { ...process.env, PATH: binDir, PATHEXT: '.CMD;.EXE', OPENCODE_CRASH: '1' },
+      backoffMs: 1,
+    }
+  );
+  assert.equal(errCode, 1);
+  assert.match(errOut.read(), /Praxloop Run Summary:/);
+  assert.match(errOut.read(), /reason: max_failures, exit: 1/);
+  assert.equal(errOut.read().includes(secretToken), false);
+
+  // 4. Stop sentinel exit path emits Exit Summary cleanly
+  fs.mkdirSync(path.join(projectDir, '.praxloop'), { recursive: true });
+  fs.writeFileSync(path.join(projectDir, '.praxloop', 'stop'), 'stop\n', 'utf8');
+  const stopOut = makeStreamCapture();
+  const stopCode = await runCli(['run', '--dir', projectDir, '--agent', 'opencode'], {
+    stdout: stopOut.stream,
+    stderr: makeStreamCapture().stream,
+    cwd: projectDir,
+    homeDir,
+    env: { ...process.env, PATH: binDir, PATHEXT: '.CMD;.EXE' },
+  });
+  assert.equal(stopCode, 0);
+  assert.match(stopOut.read(), /Praxloop Run Summary:/);
+  assert.match(stopOut.read(), /reason: stop_sentinel, exit: 0/);
+});
+
+test('v0.5.0: hash supports 250 MB video cap vs 25 MB non-video cap and inspects 25 expanded reference extensions', async (t) => {
+  const { projectDir, homeDir } = makeTempWorkspace(t);
+  assert.equal(MAX_LOCAL_EVIDENCE_BYTES, 25_000_000);
+  assert.equal(MAX_VIDEO_EVIDENCE_BYTES, 250_000_000);
+  assert.equal(getMaxLocalEvidenceBytesForPath('demo.mp4'), 250_000_000);
+  assert.equal(getMaxLocalEvidenceBytesForPath('clip.MOV'), 250_000_000);
+  assert.equal(getMaxLocalEvidenceBytesForPath('shot.png'), 25_000_000);
+  assert.equal(getMaxLocalEvidenceBytesForPath('spec.pdf'), 25_000_000);
+
+  const refsDir = path.join(projectDir, '.praxloop', 'references');
+  fs.mkdirSync(refsDir, { recursive: true });
+  fs.writeFileSync(path.join(refsDir, 'README.txt'), 'readme', 'utf8');
+
+  // Create 25 files across expanded image/video/doc extensions
+  const exts = ['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg', '.mp4', '.webm', '.mov', '.mkv', '.txt', '.md', '.pdf', '.json'];
+  for (let i = 0; i < 25; i++) {
+    const ext = exts[i % exts.length];
+    fs.writeFileSync(path.join(refsDir, `ref-${i + 1}${ext}`), `data-${i + 1}`, 'utf8');
+  }
+  const hygiene = inspectPraxloopConfigHygiene(projectDir);
+  assert.equal(hygiene.referenceImageCount, 25);
+  assert.equal(hygiene.referenceCount, 25);
+
+  const vidOut = makeStreamCapture();
+  const vidErr = makeStreamCapture();
+  const vidCode = await runCli(['hash', '.praxloop/references/ref-7.mp4', '--dir', projectDir], {
+    stdout: vidOut.stream,
+    stderr: vidErr.stream,
+    cwd: projectDir,
+    homeDir,
+  });
+  assert.equal(vidCode, 0, vidErr.read());
+  const hashed = JSON.parse(vidOut.read());
+  assert.equal(hashed[0].label, 'ref-7.mp4');
 });

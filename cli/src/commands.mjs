@@ -21,6 +21,7 @@ import {
   PRAXLOOP_MCP_URL,
   readPraxloopAnchor,
   redactSecrets,
+  REFERENCE_VIDEO_EXTENSIONS,
   SUPPORTED_CLI_BINARIES,
   SUPPORTED_CLIENT_TARGETS,
   validateEndpointUrl,
@@ -40,15 +41,23 @@ import {
 import { extractServerStateFromEnvelope, runSupervisorCommand } from './run.mjs';
 
 export const MAX_LOCAL_EVIDENCE_BYTES = 25_000_000;
+export const MAX_VIDEO_EVIDENCE_BYTES = 250_000_000;
 export const MAX_HASH_FILES = 64;
-export const MAX_HASH_TOTAL_BYTES = 250_000_000;
-export const EXPECTED_MCP_SERVER_VERSION = '1.6.0';
+export const MAX_HASH_TOTAL_BYTES = 1_000_000_000;
+export const EXPECTED_MCP_SERVER_VERSION = '1.7.0';
 export const EXPECTED_MCP_TOOL_COUNT = 22;
+
+const VIDEO_EXTENSION_SET = new Set(REFERENCE_VIDEO_EXTENSIONS);
+
+export function getMaxLocalEvidenceBytesForPath(filePath) {
+  const ext = path.extname(String(filePath ?? '')).toLowerCase();
+  return VIDEO_EXTENSION_SET.has(ext) ? MAX_VIDEO_EVIDENCE_BYTES : MAX_LOCAL_EVIDENCE_BYTES;
+}
 
 export function getPackageVersion() {
   const pkgPath = new URL('../package.json', import.meta.url);
   const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
-  return pkg.version || '0.4.0';
+  return pkg.version || '0.5.0';
 }
 
 export function renderHelpText() {
@@ -71,7 +80,7 @@ export function renderHelpText() {
     '  praxloop --version               Show CLI version',
     '',
     'Run options:',
-    '  --agent <cli>                    Use single CLI (claude, codex, cursor-agent, agy, gemini)',
+    '  --agent <cli>                    Use single CLI (claude, codex, cursor-agent, agy, gemini, opencode)',
     '  --agents <list>                  Comma-separated failover order of CLIs',
     '  --auto-approve                   Enable cli_auto_approve for unattended runs',
     '  --visual-review=allow|deny       Override visual_review (also --visual_review:allow|deny)',
@@ -92,7 +101,7 @@ export function renderHelpText() {
     '  --json                           Emit machine-readable JSON output',
     '',
     'Init options:',
-    '  --client <list>                  Comma-separated targets: claude-code,claude-desktop,cursor,antigravity,codex,gemini',
+    '  --client <list>                  Comma-separated targets: claude-code,claude-desktop,cursor,antigravity,codex,gemini,opencode,windsurf',
     '  --dir <path>                     Target project directory (default: current directory)',
     '  --global                         Configure Cursor globally (~/.cursor/mcp.json)',
     '  --hook                           Install local Claude Code Stop hook (.claude/hooks/praxloop-stop.mjs)',
@@ -451,6 +460,68 @@ function resolveRemoteUrls({ anchor, env }) {
   return { mcpUrl, healthUrl };
 }
 
+export async function verifyInitMcpHandshake({
+  mcpUrl = PRAXLOOP_MCP_URL,
+  fetchImpl = globalThis.fetch,
+  timeoutMs = 5000,
+} = {}) {
+  try {
+    const initRpc = await callMcpJsonRpc(
+      mcpUrl,
+      {
+        jsonrpc: '2.0',
+        id: 'init-handshake',
+        method: 'initialize',
+        params: {
+          protocolVersion: '2025-03-26',
+          capabilities: {},
+          clientInfo: { name: 'praxloop-cli', version: getPackageVersion() },
+        },
+      },
+      { fetchImpl, timeoutMs }
+    );
+    if (!initRpc || initRpc.error || !initRpc.result) {
+      throw new Error(initRpc?.error?.message || 'MCP initialize did not return a valid result.');
+    }
+    const serverVersion = initRpc?.result?.serverInfo?.version || null;
+    const toolsRpc = await callMcpJsonRpc(
+      mcpUrl,
+      {
+        jsonrpc: '2.0',
+        id: 'init-tools',
+        method: 'tools/list',
+        params: {},
+      },
+      { fetchImpl, timeoutMs }
+    );
+    if (!toolsRpc || toolsRpc.error || !toolsRpc.result) {
+      throw new Error(toolsRpc?.error?.message || 'MCP tools/list did not return a valid result.');
+    }
+    const toolsList = Array.isArray(toolsRpc?.result?.tools) ? toolsRpc.result.tools : [];
+    const toolCount = toolsList.length;
+    const ok = toolCount === EXPECTED_MCP_TOOL_COUNT;
+    return {
+      ok,
+      endpoint: mcpUrl,
+      server_version: serverVersion,
+      tool_count: toolCount,
+      expected_tool_count: EXPECTED_MCP_TOOL_COUNT,
+      warning: ok
+        ? null
+        : `Expected ${EXPECTED_MCP_TOOL_COUNT} tools at ${mcpUrl}, got ${toolCount}.`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      endpoint: mcpUrl,
+      server_version: null,
+      tool_count: 0,
+      expected_tool_count: EXPECTED_MCP_TOOL_COUNT,
+      warning: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
 async function runDoctorCommand({ projectDir, homeDir, platform, env, fetchImpl, json, stdout }) {
   const checks = [];
   const addCheck = (name, status, detail, extra = undefined) => {
@@ -540,7 +611,7 @@ async function runDoctorCommand({ projectDir, homeDir, platform, env, fetchImpl,
     addCheck(
       'references_dir',
       'ok',
-      `.praxloop/references/ ready (${hygiene.referenceImageCount} image(s), README.txt present)`
+      `.praxloop/references/ ready (${hygiene.referenceImageCount} file(s), README.txt present)`
     );
   } else {
     addCheck(
@@ -1150,9 +1221,10 @@ async function runHashCommand({ rest, projectDir, allowExternal = false, stdout,
       stderr.write(`Error: File is empty (0 bytes): ${inputPath}\n`);
       return 1;
     }
-    if (stat.size > MAX_LOCAL_EVIDENCE_BYTES) {
+    const fileMaxBytes = getMaxLocalEvidenceBytesForPath(realTarget);
+    if (stat.size > fileMaxBytes) {
       stderr.write(
-        `Error: File exceeds maximum size of ${MAX_LOCAL_EVIDENCE_BYTES} bytes (${stat.size} bytes): ${inputPath}\n`
+        `Error: File exceeds maximum size of ${fileMaxBytes} bytes (${stat.size} bytes): ${inputPath}\n`
       );
       return 1;
     }
@@ -1165,7 +1237,7 @@ async function runHashCommand({ rest, projectDir, allowExternal = false, stdout,
 
     let hashed;
     try {
-      hashed = await streamHashFile(realTarget, MAX_LOCAL_EVIDENCE_BYTES);
+      hashed = await streamHashFile(realTarget, fileMaxBytes);
     } catch (err) {
       stderr.write(`Error: Failed to hash "${inputPath}": ${err instanceof Error ? err.message : String(err)}\n`);
       return 1;
@@ -1284,6 +1356,7 @@ export async function runCli(argv, io = {}) {
 
       const cliBins = detectCliBinaries(env, platform);
       const clientResults = [];
+      const selectedLabels = [];
 
       for (const clientId of selectedClients) {
         const target = getClientConfigTarget(clientId, {
@@ -1293,6 +1366,7 @@ export async function runCli(argv, io = {}) {
           env,
           globalCursor: flags.global,
         });
+        selectedLabels.push(target.label);
 
         if (target.kind === 'command') {
           if (flags.noExec || !cliBins.claude) {
@@ -1377,6 +1451,15 @@ export async function runCli(argv, io = {}) {
         }
       }
 
+      const { mcpUrl } = resolveRemoteUrls({ anchor: null, env });
+      const handshake = await verifyInitMcpHandshake({
+        mcpUrl,
+        fetchImpl,
+        timeoutMs: io.handshakeTimeoutMs ?? 5000,
+      });
+      const clientDisplay = selectedLabels.length > 0 ? selectedLabels.join(', ') : 'your client';
+      const starterPrompt = `Next step: Paste into ${clientDisplay}: "Build <your idea> with Praxloop"`;
+
       if (flags.json) {
         stdout.write(
           JSON.stringify(
@@ -1387,13 +1470,24 @@ export async function runCli(argv, io = {}) {
               references: refs,
               gitignore: gitignoreRes,
               hook: hookResult,
+              handshake,
+              starter_prompt: starterPrompt,
             },
             null,
             2
           ) + '\n'
         );
       } else {
-        stdout.write('\nNext step: Run praxloop_build in your client to start a tracked build.\n');
+        if (handshake.ok) {
+          stdout.write(
+            `\nVerified live MCP handshake: ${handshake.tool_count} tools ready at ${handshake.endpoint}\n`
+          );
+        } else {
+          stdout.write(
+            `\n[warn] Could not verify live MCP handshake at ${handshake.endpoint} (${handshake.warning}); local config files were still written.\n`
+          );
+        }
+        stdout.write(`${starterPrompt}\n`);
       }
       return 0;
     } catch (err) {

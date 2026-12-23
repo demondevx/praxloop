@@ -19,14 +19,14 @@ npx praxloop status --live
 
 Quota-resilient local supervisor that reads `.praxloop.json`, loads your live `AWAITING_USER_SETUP` project settings (`enabled_clis`, `cli_role_mapping`, `infinite_loop`, `visual_review`, `checkpoints_mode`, custom rules, and rule packs), applies any CLI flag overrides via `control_project`, and keeps your build progressing across quota resets:
 
-- **Multi-CLI failover:** When 2 or more CLIs are configured (`claude`, `codex`, `cursor-agent`, `agy`, `gemini`) and one hits a usage/rate limit, immediately switches to the next available configured CLI without sleeping and updates the live cooldown/failover banner on `/p/:viewId`.
+- **Multi-CLI failover:** When 2 or more CLIs are configured (`claude`, `codex`, `cursor-agent`, `agy`, `gemini`, `opencode`) and one hits a usage/rate limit, immediately switches to the next available configured CLI without sleeping and updates the live cooldown/failover banner on `/p/:viewId`.
 - **Automatic cooldown wait & resume:** Sleeps only when all configured agents are on cooldown (unless `--no-wait-on-limit` is set). Parses reset timestamps across 4 formats (Unix epoch, ISO/UTC timestamps, relative spans, and clock times with timezone support) plus a 60-second safety buffer (or falls back to `--retry-minutes`), acquires an OS wake-lock when `--keep-awake` is active, polls Praxloop every 60 seconds so dashboard `Pause`, `Stop Infinite Loop`, `.praxloop/stop`, or `Ctrl+C` takes effect immediately, and resumes via `get_next_step`.
-- **Live ANSI terminal status box (`0.4.0`):** When `stdout.isTTY` is true and neither `--json` nor `--plain` is set, displays a compact bordered panel with project, phase, cycle, CLI failover rail (`claude [cooldown] -> codex [active]`), live ticking cooldown countdown with wake-lock indicator during sleep, and elapsed run time. Automatically falls back to plain lines on non-TTY pipes, `--plain`, or `--json`, and never leaks `project_token`.
+- **Live ANSI terminal status box & Morning / Exit Summary (`0.5.0`):** When `stdout.isTTY` is true and neither `--json` nor `--plain` is set, displays a compact bordered panel with project, phase, cycle, CLI failover rail (`claude [cooldown] -> codex [active]`), live ticking cooldown countdown with wake-lock indicator during sleep, and elapsed run time. On exit across all completion, pause, stop, signal, and error paths, prints a clean Morning / Exit Summary (duration, cycles/turns, CLIs used and failovers, final phase/reason, and `/p/:viewId` tracker URL without ever printing `project_token`; or `{ event: "exit_summary", ... }` when `--json` is set).
 - **Normal mode vs Infinite Loop:** Exits `0` cleanly in normal mode once the project reaches `PRODUCTION_COMPLETE` or a user-action phase (`AWAITING_USER_SETUP`, `AWAITING_BLUEPRINT_APPROVAL`, `AWAITING_USER_ACCEPTANCE`, `AWAITING_CREDENTIALS`, or `paused`). When exiting `0` at `PRODUCTION_COMPLETE` outside `--json`, prints a single non-blocking GitHub star note. When `infinite_loop` is enabled, continues across cycles and quota resets until explicitly paused or stopped.
-- **Safety, logs & process control:** Spawns headless CLIs (`claude -p`, `codex exec`, `cursor-agent -p`, `agy -p`, `gemini -p`) with `shell: false`, blocks unsafe unattended publish/push commands (`git push`, `gh`, `npm publish`, `cargo publish`) where supported, streams redacted output to `.praxloop/logs/run-<timestamp>.log` (never printing or passing `project_token` in argv/stdout/logs), recovers from context-window/turn-cap exits, stops after `--max-failures` consecutive non-limit crashes or zero-progress spin exits, and terminates the full child process tree on exit or `Ctrl+C`.
+- **Safety, logs & process control:** Spawns headless CLIs (`claude -p`, `codex exec`, `cursor-agent -p`, `agy -p`, `gemini -p`, `opencode run`) with `shell: false`, blocks unsafe unattended publish/push commands (`git push`, `gh`, `npm publish`, `cargo publish`) where supported, streams redacted output to `.praxloop/logs/run-<timestamp>.log` (never printing or passing `project_token` in argv/stdout/logs), recovers from context-window/turn-cap exits, stops after `--max-failures` consecutive non-limit crashes or zero-progress spin exits, and terminates the full child process tree on exit or `Ctrl+C`.
 
 Options:
-- `--agent <cli>`: Run a single CLI (`claude`, `codex`, `cursor-agent`, `agy`, `gemini`).
+- `--agent <cli>`: Run a single CLI (`claude`, `codex`, `cursor-agent`, `agy`, `gemini`, `opencode`).
 - `--agents <list>`: Comma-separated ordered failover list of CLIs.
 - `--auto-approve`: Enable `cli_auto_approve` for unattended coding runs.
 - `--visual-review=allow|deny` (or `--visual_review:allow|deny`): Override `visual_review` via `control_project` before running.
@@ -43,18 +43,19 @@ Options:
 
 ### `praxloop init`
 
-Detects installed clients (`claude-code`, `claude-desktop`, `cursor`, `antigravity`, `codex`, `gemini`) and configures `https://praxloop.pro/mcp`:
+Detects installed clients (`claude-code`, `claude-desktop`, `cursor`, `antigravity`, `codex`, `gemini`, `opencode`, `windsurf`) and configures `https://praxloop.pro/mcp`:
 
 - Creates a `.bak` backup before editing any existing JSON or TOML config file.
-- Merges `praxloop` into `mcpServers` (or `[mcp_servers.praxloop]` for Codex) while preserving existing server entries.
+- Merges `praxloop` into `mcpServers` (or `mcp` for OpenCode in `~/.config/opencode/opencode.json`, `[mcp_servers.praxloop]` for Codex, and `~/.codeium/windsurf/mcp_config.json` for Windsurf) while preserving existing server entries.
 - For Claude Code, runs (or prints with `--no-exec`) `claude mcp add --transport http --scope user praxloop https://praxloop.pro/mcp`.
 - Runs workspace `.praxloop.json` hygiene automatically (deletes unrelated `.praxloop*.json` variants and archives `.praxloop-old*.json` files into `.praxloop/confighistory/` without touching `.praxloop-rules.md` or `.praxloop-rules.json`).
-- Creates `.praxloop/references/` and `.praxloop/references/README.txt` if absent (never deleting existing user files).
+- Creates `.praxloop/references/` and `.praxloop/references/README.txt` if absent (never deleting existing user files). Supports up to 25 local-only reference files across images (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.svg`), videos (`.mp4`, `.webm`, `.mov`, `.mkv`), and docs (`.txt`, `.md`, `.pdf`, `.json`), read locally on disk without uploading assets to Praxloop servers.
 - Appends `.praxloop.json`, `.praxloop-old*.json`, and `.praxloop/` to `.gitignore` without duplicating existing entries.
 - With `--hook` (or `--global-hook`), installs the Claude Code `Stop` hook script and merges it idempotently into `.claude/settings.json` (or `~/.claude/settings.json`) with `.bak` backups.
+- Verifies a live StreamableHTTP MCP handshake against `https://praxloop.pro/mcp` (`initialize` + `tools/list` confirming 22 tools) and prints a 1-line starter prompt (or embeds `handshake` and `starter_prompt` in `--json` output, falling back to a non-fatal warning if offline).
 
 Options:
-- `--client <list>`: Comma-separated targets (`claude-code,cursor,antigravity,claude-desktop,codex,gemini`).
+- `--client <list>`: Comma-separated targets (`claude-code,cursor,antigravity,claude-desktop,codex,gemini,opencode,windsurf`).
 - `--dir <path>`: Project directory to update (defaults to current working directory).
 - `--global`: Write Cursor config to `~/.cursor/mcp.json` instead of `.cursor/mcp.json`.
 - `--hook`: Install local `.claude/hooks/praxloop-stop.mjs` and `.claude/settings.json` Stop hook.
@@ -76,7 +77,7 @@ Options:
 
 ### `praxloop doctor`
 
-Verifies Node.js `>= 22`, `.praxloop.json` validity (masked token), single-file config hygiene and `.praxloop/confighistory/`, `.gitignore` entries, `.praxloop/references/` and `README.txt`, `~/.praxloop-prefs.json` schema, detected CLIs, Claude Code Stop hook status, `/healthz`, and live `/mcp` (`initialize` version `1.6.0` and `tools/list` count `22`).
+Verifies Node.js `>= 22`, `.praxloop.json` validity (masked token), single-file config hygiene and `.praxloop/confighistory/`, `.gitignore` entries, `.praxloop/references/` (up to 25 local reference files) and `README.txt`, `~/.praxloop-prefs.json` schema, detected CLIs, Claude Code Stop hook status, `/healthz`, and live `/mcp` (`initialize` version `1.7.0` and `tools/list` count `22`).
 
 Options:
 - `--dir <path>`: Target project directory.
@@ -106,7 +107,7 @@ Options:
 
 ### `praxloop hash <files...>`
 
-Computes a JSON array of `{ path, label, size_bytes, sha256 }` entries for `submit_visual_review.inspected_files`, `reference_files`, or `local_evidence_paths`. Rejects missing files, directories, symlinks, paths outside the workspace (unless `--allow-external` is passed), 0-byte files, and files over 25,000,000 bytes.
+Computes a JSON array of `{ path, label, size_bytes, sha256 }` entries for `submit_visual_review.inspected_files`, `reference_files`, or `local_evidence_paths`. Rejects missing files, directories, symlinks, paths outside the workspace (unless `--allow-external` is passed), 0-byte files, images/docs over 25,000,000 bytes, and videos (`.mp4`, `.webm`, `.mov`, `.mkv`) over 250,000,000 bytes.
 
 Options:
 - `--dir <path>`: Workspace directory boundary.
@@ -131,7 +132,7 @@ Options:
 
 ### `praxloop check`
 
-Checks whether `claude`, `codex`, `cursor-agent`, `agy`, and `gemini` are available on `PATH`, and verifies connectivity to `https://praxloop.pro/healthz`.
+Checks whether `claude`, `codex`, `cursor-agent`, `agy`, `gemini`, and `opencode` are available on `PATH`, and verifies connectivity to `https://praxloop.pro/healthz`.
 
 ### `praxloop hook-stop`
 

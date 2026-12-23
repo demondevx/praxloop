@@ -59,9 +59,9 @@ Preview an interactive read-only tracker before running a build at [https://prax
 
 ## Unattended Supervisor & Switching Clients
 
-Because Praxloop stores your project anchor in a single flat `.praxloop.json` file (remember to add `.praxloop.json`, `.praxloop-old*.json`, and `.praxloop/` to `.gitignore`), you can switch directly between VS Code, Claude Code, Cursor, Antigravity, Codex, and Gemini CLI at any time.
+Because Praxloop stores your project anchor in a single flat `.praxloop.json` file (remember to add `.praxloop.json`, `.praxloop-old*.json`, and `.praxloop/` to `.gitignore`), you can switch directly between VS Code, Claude Code, Cursor, Antigravity, OpenCode, Windsurf, Codex, and Gemini CLI at any time.
 
-To run unattended across quota resets with multi-CLI failover and the live terminal status box (`0.4.0`):
+To run unattended across quota resets with multi-CLI failover, the live terminal status box, and a clean Morning / Exit Summary (`0.5.0`):
 
 ```bash
 npx praxloop run --auto-approve
@@ -72,9 +72,9 @@ Use `--plain` to disable the live ANSI status box when logging to plain output, 
 
 ---
 
-## Setup, Local Rules, and Preferences (v1.6.0)
+## Setup, Local Rules, and Preferences (v1.7.0)
 
-- **Server surface:** Connects to **22 tools**, **4 prompts** (`praxloop_build`, `praxloop_resume`, `praxloop_audit`, `praxloop_worker`), and **5 read-only resource templates**.
+- **Server surface:** Connects to **22 tools**, **4 prompts** (`praxloop_build`, `praxloop_resume`, `praxloop_audit`, `praxloop_worker`), **5 read-only resource templates**, and `ui://praxloop/tracker.html`.
 - **1-by-1 setup & local prefs:** New projects run a 1-by-1 setup interview (`Deny`, `Allow`, `Always allow`, `Always deny`). Persistent choices save locally in `~/.praxloop-prefs.json` with zero remote storage (manage locally with `npx praxloop prefs`).
 - **Local rules:** Place optional custom rules in `.praxloop-rules.md` or `.praxloop-rules.json` (max 30 rules, 200 chars each), or enable starter rule packs during setup step 5b or on `/p/:viewId`.
 - **Mid-loop control:** Use `praxloop_resume` with optional `instructions`, `use`, `skip`, `rules`, or `routing` arguments to update an active project via `control_project`.

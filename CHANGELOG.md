@@ -2,6 +2,23 @@
 
 All notable updates to Praxloop are listed here.
 
+## [1.9.0] - 2026-12-23
+
+Documents MCP server `v1.7.0` (GitHub tag/release `v1.7.0` and Official MCP Registry `1.7.0`) and CLI `0.5.0`. Preserves the exact **22** MCP tools, **4** prompts, **5** resource templates, and **0** new database tables, and adds **1** static MCP App resource (`ui://praxloop/tracker.html`).
+
+### Added
+- **Bundled Agent Skill & Coding Rules (`skills/praxloop/SKILL.md`, `rules/AGENTS.md`):** Shipped native plugin `SKILL.md` and `AGENTS.md` covering all 22 MCP tools, 4 prompts, 5 resource templates + MCP App tracker, `.praxloop.json` archive/resume discipline, 1-by-1 setup interview rules, Cycle-1 doc standards, `.praxloop/references/`, P0/P1 regression proof, Infinite Loop non-self-pause rules, and quota failover across Antigravity (`1.7.0`), Claude Code (`1.7.0`), and Codex (`1.7.0`) plugin manifests.
+- **First-Class OpenCode & Windsurf Support:** Added `opencode` (`~/.config/opencode/opencode.json` under `mcp.praxloop`, `opencode run`, 6-CLI allowlist + failover) and `windsurf` (`~/.codeium/windsurf/mcp_config.json` under `mcpServers.praxloop.serverUrl`) across `npx praxloop init`, `npx praxloop run`, `docs/opencode.md`, `docs/windsurf.md`, and `praxloop.pro/for/opencode` and `praxloop.pro/for/windsurf`.
+- **Interactive MCP App Progress Card (`ui://praxloop/tracker.html`):** Added self-contained read-only SEP-1865 MCP App HTML UI (`mimeType: "text/html;profile=mcp-app"`, zero external requests) attached via `_meta.ui.resourceUri` and `_meta["ui/resourceUri"]` to `start_project`, `get_next_step`, `get_project_report`, and `submit_milestone_build` with sanitized `structuredContent.tracker` and zero `project_token` exposure.
+- **Compact `resume_brief`, Recovery JSON Skeletons & P0/P1 Regression Proof:** Added token-efficient `resume_brief` to `get_next_step`, exact minimal `expected_payload_skeleton` JSON hints on validation/phase errors, and mandatory passing `regression_test_output` + anti-deletion/anti-skipping checks on `P0`/`P1` fixes in `submit_bug_fix` (`P2`/`P3` remain backward-compatible).
+- **Live MCP Handshake & Morning / Exit Summary (`cli/` `0.5.0`):** `npx praxloop init` verifies `POST https://praxloop.pro/mcp` (`22` tools ready) and prints a 1-line starter prompt, and `npx praxloop run` emits a clean Morning / Exit Summary across all exit paths without printing `project_token`.
+- **Security Self-Verification & Researcher Safe Harbor (`SECURITY.md`, `/security`):** Added direct SSL Labs and SecurityHeaders.com verification links plus a Researcher Safe Harbor disclosure section.
+
+### Changed
+- **Cycle-1 Deep Documentation Gate:** Replaced the 50-character minimum on Cycle 1 `submit_blueprint` (and `submit_discovery` when `existing_docs` are provided; greenfield discovery remains unblocked) with structural depth checks (`>= 3` `##` subsections, concrete lists/tables, substantial length, doc-type substance, zero `TBD`/placeholder filler), keeping Cycle 2+ delta updates fast.
+- **25 Local-Only References & Extended Media Types:** Raised `MAX_REFERENCE_FILES` and `MAX_LOCAL_EVIDENCE_PER_CALL` from `10`/`20` to `25`, expanded local-only `.praxloop/references/` to images (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.svg`), videos (`.mp4`, `.webm`, `.mov`, `.mkv`, up to 250 MB locally), and documents (`.txt`, `.md`, `.pdf`, `.json`, up to 25 MB locally) with strict traversal/secret/script blocking and zero remote uploads, and directed agents to scan `.praxloop/references/` across discovery, blueprint, visual review, and Infinite Loop.
+- **8 Project Types & Smart Infinite Loop Directives:** Clarified the 8 Project Types (`7 specialized check packs + General Projects & Custom Workflows fallback`) to highlight video creation/editing (`HyperFrames`, `Remotion`, `FFmpeg`), automation, data/ML, and custom workflows, and updated Infinite Loop directives to deepen existing craft first and reject bloat or unrequested paid APIs while preserving 100% non-self-pausing continuation.
+
 ## [1.8.0] - 2026-12-20
 
 Documents MCP server `v1.6.0` (GitHub tag/release `v1.6.0` and Official MCP Registry `1.6.0`) and CLI `0.4.0`. Preserves the exact **22** MCP tools, **4** prompts, **5** resource templates, and **0** new database tables.

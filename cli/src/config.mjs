@@ -22,6 +22,7 @@ export const SUPPORTED_CLI_BINARIES = [
   'cursor-agent',
   'agy',
   'gemini',
+  'opencode',
 ];
 
 export const SUPPORTED_CLIENT_TARGETS = [
@@ -31,7 +32,19 @@ export const SUPPORTED_CLIENT_TARGETS = [
   'antigravity',
   'codex',
   'gemini',
+  'opencode',
+  'windsurf',
 ];
+
+export const MAX_REFERENCE_FILES = 25;
+export const REFERENCE_IMAGE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg'];
+export const REFERENCE_VIDEO_EXTENSIONS = ['.mp4', '.webm', '.mov', '.mkv'];
+export const REFERENCE_DOC_EXTENSIONS = ['.txt', '.md', '.pdf', '.json'];
+export const ALLOWED_REFERENCE_EXTENSIONS = new Set([
+  ...REFERENCE_IMAGE_EXTENSIONS,
+  ...REFERENCE_VIDEO_EXTENSIONS,
+  ...REFERENCE_DOC_EXTENSIONS,
+]);
 
 export const GITIGNORE_ENTRIES = [
   '.praxloop.json',
@@ -53,13 +66,18 @@ export const PROTECTED_RULES_FILES = new Set([
 ]);
 
 export const REFERENCES_README_TEXT = [
-  'Praxloop Visual References (.praxloop/references/)',
+  'Praxloop Local References (.praxloop/references/)',
   '',
-  'Drop up to 10 .png, .jpg/.jpeg, or .webp reference images in this directory anytime.',
-  'During PHASE_2B_VISUAL_REVIEW, Praxloop scans this folder automatically to guide',
-  'lighting, palette, composition, and UI craft.',
+  'Drop up to 25 reference files in this directory anytime:',
+  '  - Images: .png, .jpg, .jpeg, .webp, .gif, .svg (up to 25 MB each)',
+  '  - Videos: .mp4, .webm, .mov, .mkv (up to 250 MB each)',
+  '  - Docs:   .txt, .md, .pdf, .json (up to 25 MB each)',
   '',
-  'Reference images are inspiration only. All shipped assets must be 100% original.',
+  'Praxloop agents scan this folder locally across discovery, blueprint,',
+  'visual review, and Infinite Loop cycles. Reference files are read',
+  'locally on your machine only and are never uploaded to Praxloop servers.',
+  '',
+  'Reference assets are inspiration only. All shipped assets must be 100% original.',
   '',
 ].join('\n');
 
@@ -407,7 +425,12 @@ export function inspectPraxloopConfigHygiene(projectDir) {
   const referenceImageCount = referencesExists
     ? fs
         .readdirSync(referencesDir, { withFileTypes: true })
-        .filter((e) => e.isFile() && /\.(png|jpe?g|webp)$/i.test(e.name)).length
+        .filter((e) => {
+          if (!e.isFile()) return false;
+          if (e.name.toLowerCase() === 'readme.txt') return false;
+          const ext = path.extname(e.name).toLowerCase();
+          return ALLOWED_REFERENCE_EXTENSIONS.has(ext);
+        }).length
     : 0;
 
   const gitignorePath = path.join(projectDir, '.gitignore');
@@ -440,6 +463,7 @@ export function inspectPraxloopConfigHygiene(projectDir) {
     referencesExists,
     referencesReadmeExists,
     referenceImageCount,
+    referenceCount: referenceImageCount,
     gitignorePath,
     gitignoreExists,
     missingGitignoreEntries,
@@ -494,7 +518,15 @@ export function backupFile(filePath, { mode = 0o600 } = {}) {
   return backupPath;
 }
 
-export function mergeJsonMcpConfig(existingText, serverKey, entryObj) {
+export function mergeJsonMcpConfig(
+  existingText,
+  serverKey,
+  entryObj,
+  { rootKey = 'mcpServers' } = {}
+) {
+  if (FORBIDDEN_JSON_KEYS.has(rootKey) || FORBIDDEN_JSON_KEYS.has(serverKey)) {
+    throw new Error('Forbidden JSON config key.');
+  }
   const trimmed = typeof existingText === 'string' ? existingText.trim() : '';
   let root = {};
   if (trimmed.length > 0) {
@@ -506,13 +538,13 @@ export function mergeJsonMcpConfig(existingText, serverKey, entryObj) {
   }
 
   const existingServers =
-    root.mcpServers && typeof root.mcpServers === 'object' && !Array.isArray(root.mcpServers)
-      ? root.mcpServers
+    root[rootKey] && typeof root[rootKey] === 'object' && !Array.isArray(root[rootKey])
+      ? root[rootKey]
       : {};
 
   const next = {
     ...root,
-    mcpServers: {
+    [rootKey]: {
       ...existingServers,
       [serverKey]: entryObj,
     },
@@ -632,9 +664,34 @@ export function getClientConfigTarget(
         id: 'gemini',
         label: 'Gemini CLI',
         kind: 'json',
+        rootKey: 'mcpServers',
         configPath: path.join(homeDir, '.gemini', 'settings.json'),
         entry: {
           httpUrl: PRAXLOOP_MCP_URL,
+        },
+      };
+    case 'opencode':
+      return {
+        id: 'opencode',
+        label: 'OpenCode',
+        kind: 'json',
+        rootKey: 'mcp',
+        configPath: path.join(homeDir, '.config', 'opencode', 'opencode.json'),
+        entry: {
+          type: 'remote',
+          url: PRAXLOOP_MCP_URL,
+          enabled: true,
+        },
+      };
+    case 'windsurf':
+      return {
+        id: 'windsurf',
+        label: 'Windsurf',
+        kind: 'json',
+        rootKey: 'mcpServers',
+        configPath: path.join(homeDir, '.codeium', 'windsurf', 'mcp_config.json'),
+        entry: {
+          serverUrl: PRAXLOOP_MCP_URL,
         },
       };
     default:
@@ -711,6 +768,12 @@ export function detectInstalledClientTargets({
   if (bins.agy || fs.existsSync(path.join(homeDir, '.gemini', 'antigravity'))) {
     detected.add('antigravity');
   }
+  if (bins.opencode || fs.existsSync(path.join(homeDir, '.config', 'opencode'))) {
+    detected.add('opencode');
+  }
+  if (fs.existsSync(path.join(homeDir, '.codeium', 'windsurf'))) {
+    detected.add('windsurf');
+  }
 
   const desktopTarget = getClientConfigTarget('claude-desktop', { projectDir, homeDir, platform, env });
   if (fs.existsSync(path.dirname(desktopTarget.configPath))) {
@@ -730,7 +793,9 @@ export function applyClientConfigTarget(target) {
   const nextContent =
     target.kind === 'toml'
       ? mergeCodexTomlConfig(existing, target.url)
-      : mergeJsonMcpConfig(existing, 'praxloop', target.entry);
+      : mergeJsonMcpConfig(existing, 'praxloop', target.entry, {
+          rootKey: target.rootKey || 'mcpServers',
+        });
   fs.writeFileSync(target.configPath, nextContent, 'utf8');
   return { configPath: target.configPath, backupPath };
 }
