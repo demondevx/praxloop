@@ -39,6 +39,13 @@ import {
   setSavedPreference,
 } from './prefs.mjs';
 import { extractServerStateFromEnvelope, runSupervisorCommand } from './run.mjs';
+import {
+  checkForCliUpdate,
+  DEFAULT_UPDATE_TIMEOUT_MS,
+  formatUpdateWarning,
+  shouldRunUpdateCheck,
+  shouldUseYellowAnsi,
+} from './update-check.mjs';
 
 export const MAX_LOCAL_EVIDENCE_BYTES = 25_000_000;
 export const MAX_VIDEO_EVIDENCE_BYTES = 250_000_000;
@@ -57,7 +64,7 @@ export function getMaxLocalEvidenceBytesForPath(filePath) {
 export function getPackageVersion() {
   const pkgPath = new URL('../package.json', import.meta.url);
   const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
-  return pkg.version || '0.6.0';
+  return pkg.version || '0.6.1';
 }
 
 export function renderHelpText() {
@@ -1301,6 +1308,85 @@ export async function runCli(argv, io = {}) {
   }
 
   const projectDir = path.resolve(cwd, flags.dir || '.');
+
+  const updateCheckEnabled = shouldRunUpdateCheck({ command, flags, env, io });
+  const updateFetch = io.updateFetchImpl || (io.checkForUpdates ? fetchImpl : globalThis.fetch);
+  const currentVersion = io.currentVersion || getPackageVersion();
+  const updateCheckPromise = updateCheckEnabled
+    ? checkForCliUpdate({
+        currentVersion,
+        homeDir,
+        fetchImpl: updateFetch,
+        now: io.now,
+        timeoutMs: io.updateTimeoutMs ?? DEFAULT_UPDATE_TIMEOUT_MS,
+        registryUrl: io.updateRegistryUrl,
+      })
+    : null;
+
+  const emitUpdateWarningIfAvailable = async () => {
+    if (!updateCheckPromise) return;
+    try {
+      const result = await updateCheckPromise;
+      if (result && result.updateAvailable && result.latestVersion) {
+        const msg = formatUpdateWarning({
+          currentVersion: result.currentVersion || currentVersion,
+          latestVersion: result.latestVersion,
+          command,
+          useColor: shouldUseYellowAnsi(stderr, env),
+        });
+        if (msg) stderr.write(msg);
+      }
+    } catch {
+      // Never let update check errors affect CLI exit behavior
+    }
+  };
+
+  const isLongRunning = command === 'run' || (command === 'tail' && !flags.once);
+  if (isLongRunning) {
+    await emitUpdateWarningIfAvailable();
+  }
+
+  const exitCode = await runCliCommand({
+    command,
+    rest,
+    flags,
+    projectDir,
+    homeDir,
+    platform,
+    env,
+    fetchImpl,
+    execImpl,
+    openBrowserImpl,
+    isInteractive,
+    stdin,
+    stdout,
+    stderr,
+    io,
+  });
+
+  if (!isLongRunning) {
+    await emitUpdateWarningIfAvailable();
+  }
+  return exitCode;
+}
+
+async function runCliCommand({
+  command,
+  rest,
+  flags,
+  projectDir,
+  homeDir,
+  platform,
+  env,
+  fetchImpl,
+  execImpl,
+  openBrowserImpl,
+  isInteractive,
+  stdin,
+  stdout,
+  stderr,
+  io,
+}) {
 
   if (command === 'clean') {
     try {

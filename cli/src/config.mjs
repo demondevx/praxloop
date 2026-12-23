@@ -832,9 +832,9 @@ export function parseSseJsonRpcResponse(text, expectedId) {
 export const CLI_VERSION = (() => {
   try {
     const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-    return typeof pkg?.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '0.6.0';
+    return typeof pkg?.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '0.6.1';
   } catch {
-    return '0.6.0';
+    return '0.6.1';
   }
 })();
 export const CLI_USER_AGENT = `praxloop-cli/${CLI_VERSION}`;

@@ -2,6 +2,13 @@
 
 All notable updates to Praxloop are listed here.
 
+## [0.6.1] - 2026-12-23
+
+CLI patch release (`praxloop@0.6.1`; MCP server remains `v1.8.0`). Preserves zero external runtime dependencies.
+
+### Added
+- **Yellow CLI Update Warning (`cli/` `0.6.1`):** Checks `https://registry.npmjs.org/praxloop/latest` at most once every 24 hours (cached locally in `~/.praxloop-update-check.json`, 1.2-second timeout, symlink-safe, strict semver validation) and prints a yellow update warning on `stderr` (plain text on non-TTY or `NO_COLOR`) with exact `npx --yes praxloop@latest` and `npm install -g praxloop@latest` upgrade commands. Automatically suppressed on `--json`, `--version`, `help`, `hash`, `hook-stop`, `CI=true`, and `PRAXLOOP_NO_UPDATE_NOTIFIER=1`, and fails silently offline without changing exit codes.
+
 ## [v1.8.0] - 2026-12-23
 
 Documents MCP server `v1.8.0` (GitHub tag/release `v1.8.0`, Official MCP Registry `1.8.0`, and Native Plugins `1.8.0`) and CLI `0.6.0`. Preserves the exact **22** MCP tools, **4** prompts, **5** resource templates + `ui://praxloop/tracker.html`, and **0** new database tables.

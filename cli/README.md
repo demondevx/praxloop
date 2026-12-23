@@ -143,6 +143,12 @@ Reads Claude Code `Stop` hook JSON from `stdin` and decides whether to allow or 
 
 Prints the installed CLI version or command usage.
 
+### Update Notifications (`0.6.1`)
+
+Interactive CLI commands check `https://registry.npmjs.org/praxloop/latest` at most once every 24 hours (cached locally in `~/.praxloop-update-check.json`, 1.2-second timeout, zero dependencies). When a newer version is available, the CLI prints a yellow update warning on `stderr` with the exact `npx --yes praxloop@latest` and `npm install -g praxloop@latest` commands.
+
+Update notifications are automatically suppressed when `--json`, `--version`, `help`, `hash`, `hook-stop`, `CI=true`, or `PRAXLOOP_NO_UPDATE_NOTIFIER=1` is set, and fall back to plain text on non-TTY streams or when `NO_COLOR` is set. Network or offline errors fail silently without affecting exit codes.
+
 ## License
 
 MIT

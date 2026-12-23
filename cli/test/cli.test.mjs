@@ -51,6 +51,16 @@ import {
   shouldUseAnsiPanel,
   unwrapWindowsCmdShim,
 } from '../src/run.mjs';
+import {
+  checkForCliUpdate,
+  formatUpdateWarning,
+  getUpdateCachePath,
+  isNewerSemver,
+  parseStrictSemver,
+  shouldRunUpdateCheck,
+  shouldUseYellowAnsi,
+  UPDATE_CACHE_TTL_MS,
+} from '../src/update-check.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const BIN_PATH = path.resolve(__dirname, '../bin/praxloop.mjs');
@@ -106,7 +116,7 @@ function readReqBody(req) {
 
 test('--version and help output via CLI entrypoint', () => {
   const ver = execFileSync(process.execPath, [BIN_PATH, '--version'], { encoding: 'utf8' }).trim();
-  assert.equal(ver, '0.6.0');
+  assert.equal(ver, '0.6.1');
 
   const help = execFileSync(process.execPath, [BIN_PATH, 'help'], { encoding: 'utf8' });
   assert.match(help, /praxloop run/);
@@ -3229,8 +3239,8 @@ test('v0.6.0: .avif support in reference extensions, README, hygiene, and hash',
   assert.equal(hashed[0].sha256, crypto.createHash('sha256').update(avifData).digest('hex'));
 });
 
-test('v0.6.0: callMcpJsonRpc sends User-Agent praxloop-cli/0.6.0 and extractServerStateFromEnvelope extracts client_name and client_environment', async (t) => {
-  assert.equal(CLI_USER_AGENT, 'praxloop-cli/0.6.0');
+test('v0.6.0: callMcpJsonRpc sends User-Agent praxloop-cli/0.6.1 and extractServerStateFromEnvelope extracts client_name and client_environment', async (t) => {
+  assert.equal(CLI_USER_AGENT, 'praxloop-cli/0.6.1');
   const seenHeaders = [];
   const baseUrl = await startMockServer(t, async (req, res) => {
     seenHeaders.push(req.headers['user-agent']);
@@ -3262,7 +3272,7 @@ test('v0.6.0: callMcpJsonRpc sends User-Agent praxloop-cli/0.6.0 and extractServ
     method: 'tools/call',
     params: { name: 'get_next_step', arguments: { project_token: 'pxl_ua_test_123456' } },
   });
-  assert.equal(seenHeaders[0], 'praxloop-cli/0.6.0');
+  assert.equal(seenHeaders[0], 'praxloop-cli/0.6.1');
 
   const extracted = extractServerStateFromEnvelope(rpcRes.result.structuredContent);
   assert.equal(extracted.client_name, 'claude_desktop');
@@ -3327,7 +3337,7 @@ test('v0.6.0: applyRunOverrides handles GUI-to-CLI resume, caller client_name ma
   assert.equal(controlCalls[0].client_name, 'claude_code');
   assert.equal(controlCalls[0].client_environment, 'local_coding_agent');
   assert.deepEqual(controlCalls[0].enabled_clis, ['claude', 'codex']);
-  assert.equal(seenUserAgents[0], 'praxloop-cli/0.6.0');
+  assert.equal(seenUserAgents[0], 'praxloop-cli/0.6.1');
 
   // 2. --agents codex,gemini with host CLI claude detected includes host/primary CLI alongside --agents
   controlCalls.length = 0;
@@ -3438,9 +3448,208 @@ test('v0.6.0: applyRunOverrides handles GUI-to-CLI resume, caller client_name ma
   assert.equal(e2eCode, 0, e2eErr.read() + e2eOut.read());
   const controlCall = e2eCalls.find((c) => c.toolName === 'control_project');
   assert.ok(controlCall);
-  assert.equal(controlCall.ua, 'praxloop-cli/0.6.0');
+  assert.equal(controlCall.ua, 'praxloop-cli/0.6.1');
   assert.equal(controlCall.args.client_name, 'other');
   assert.equal(controlCall.args.client_environment, 'local_coding_agent');
   assert.equal(controlCall.args.cli_auto_approve, true);
   assert.deepEqual(controlCall.args.enabled_clis, ['codex', 'claude']);
+});
+
+test('v0.6.1: semver parsing, comparison, and ANSI-safe update warning formatting', () => {
+  assert.deepEqual(parseStrictSemver('0.6.1'), [0, 6, 1]);
+  assert.equal(parseStrictSemver('0.6.1-beta.1'), null);
+  assert.equal(parseStrictSemver('0.7.0\x1b[31m'), null);
+  assert.equal(parseStrictSemver('not-a-version'), null);
+
+  assert.equal(isNewerSemver('0.6.2', '0.6.1'), true);
+  assert.equal(isNewerSemver('0.7.0', '0.6.1'), true);
+  assert.equal(isNewerSemver('1.0.0', '0.6.1'), true);
+  assert.equal(isNewerSemver('0.6.1', '0.6.1'), false);
+  assert.equal(isNewerSemver('0.6.0', '0.6.1'), false);
+  assert.equal(isNewerSemver('0.7.0\x1b[31m', '0.6.1'), false);
+
+  const colorMsg = formatUpdateWarning({
+    currentVersion: '0.6.1',
+    latestVersion: '0.7.0',
+    command: 'run',
+    useColor: true,
+  });
+  assert.match(colorMsg, /\x1b\[1;33mWarning: Praxloop CLI update available \(0\.6\.1 -> 0\.7\.0\)\x1b\[0m/);
+  assert.match(colorMsg, /\x1b\[33mRun: npx --yes praxloop@latest run \(or: npm install -g praxloop@latest\)\x1b\[0m/);
+
+  const plainMsg = formatUpdateWarning({
+    currentVersion: '0.6.1',
+    latestVersion: '0.7.0',
+    command: 'status',
+    useColor: false,
+  });
+  assert.equal(plainMsg.includes('\x1b['), false);
+  assert.match(plainMsg, /Warning: Praxloop CLI update available \(0\.6\.1 -> 0\.7\.0\)/);
+  assert.match(plainMsg, /npx --yes praxloop@latest status/);
+
+  assert.equal(
+    formatUpdateWarning({ currentVersion: '0.6.1', latestVersion: 'bad', useColor: true }),
+    ''
+  );
+
+  assert.equal(shouldUseYellowAnsi({ isTTY: true }, {}), true);
+  assert.equal(shouldUseYellowAnsi({ isTTY: false }, {}), false);
+  assert.equal(shouldUseYellowAnsi({ isTTY: true }, { NO_COLOR: '1' }), false);
+  assert.equal(shouldUseYellowAnsi({ isTTY: true }, { TERM: 'dumb' }), false);
+
+  assert.equal(shouldRunUpdateCheck({ command: 'status', flags: {}, env: {}, io: {} }), true);
+  assert.equal(shouldRunUpdateCheck({ command: 'status', flags: { json: true }, env: {}, io: {} }), false);
+  assert.equal(shouldRunUpdateCheck({ command: 'hash', flags: {}, env: {}, io: {} }), false);
+  assert.equal(shouldRunUpdateCheck({ command: 'hook-stop', flags: {}, env: {}, io: {} }), false);
+  assert.equal(shouldRunUpdateCheck({ command: 'status', flags: {}, env: { CI: 'true' }, io: {} }), false);
+  assert.equal(
+    shouldRunUpdateCheck({ command: 'status', flags: {}, env: { PRAXLOOP_NO_UPDATE_NOTIFIER: '1' }, io: {} }),
+    false
+  );
+});
+
+test('v0.6.1: update checker caches 24h locally, refreshes when stale, and fails silently on errors/symlinks', async (t) => {
+  const { homeDir, root } = makeTempWorkspace(t, 'update-cache');
+  let fetchCount = 0;
+  let currentNow = 1_750_000_000_000;
+
+  const mockFetch = async () => {
+    fetchCount++;
+    return {
+      ok: true,
+      status: 200,
+      async text() {
+        return JSON.stringify({ name: 'praxloop', version: '0.7.0' });
+      },
+    };
+  };
+
+  const first = await checkForCliUpdate({
+    currentVersion: '0.6.1',
+    homeDir,
+    fetchImpl: mockFetch,
+    now: () => currentNow,
+  });
+  assert.equal(first.updateAvailable, true);
+  assert.equal(first.latestVersion, '0.7.0');
+  assert.equal(first.fromCache, false);
+  assert.equal(fetchCount, 1);
+
+  // Within 24h TTL: uses cache without fetching again
+  currentNow += 60_000;
+  const second = await checkForCliUpdate({
+    currentVersion: '0.6.1',
+    homeDir,
+    fetchImpl: mockFetch,
+    now: () => currentNow,
+  });
+  assert.equal(second.updateAvailable, true);
+  assert.equal(second.latestVersion, '0.7.0');
+  assert.equal(second.fromCache, true);
+  assert.equal(fetchCount, 1);
+
+  // After 24h TTL: refreshes from registry
+  currentNow += UPDATE_CACHE_TTL_MS + 1000;
+  const third = await checkForCliUpdate({
+    currentVersion: '0.7.0',
+    homeDir,
+    fetchImpl: mockFetch,
+    now: () => currentNow,
+  });
+  assert.equal(third.updateAvailable, false);
+  assert.equal(third.latestVersion, '0.7.0');
+  assert.equal(third.fromCache, false);
+  assert.equal(fetchCount, 2);
+
+  // Network failure returns false silently without throwing
+  const failRes = await checkForCliUpdate({
+    currentVersion: '0.6.1',
+    homeDir: path.join(root, 'fresh-home'),
+    fetchImpl: async () => {
+      throw new Error('offline');
+    },
+    now: () => currentNow,
+  });
+  assert.equal(failRes.updateAvailable, false);
+  assert.equal(failRes.latestVersion, null);
+
+  // Malformed response version rejected cleanly
+  const badVerRes = await checkForCliUpdate({
+    currentVersion: '0.6.1',
+    homeDir: path.join(root, 'fresh-home-2'),
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      async text() {
+        return JSON.stringify({ version: '0.9.0\x1b[31mINJECT' });
+      },
+    }),
+    now: () => currentNow,
+  });
+  assert.equal(badVerRes.updateAvailable, false);
+  assert.equal(badVerRes.latestVersion, null);
+});
+
+test('v0.6.1: runCli prints yellow update notice on TTY stderr and suppresses it in --json / PRAXLOOP_NO_UPDATE_NOTIFIER=1', async (t) => {
+  const { projectDir, homeDir } = makeTempWorkspace(t, 'update-runcli');
+  writeAnchor(projectDir, 'https://praxloop.pro/mcp', 'pxl_update_notice_test_1234567890abcd');
+
+  const npmMockFetch = async () => ({
+    ok: true,
+    status: 200,
+    async text() {
+      return JSON.stringify({ name: 'praxloop', version: '0.7.0' });
+    },
+  });
+
+  // 1. TTY stderr gets yellow ANSI warning after status output
+  const ttyOut = makeStreamCapture({ isTTY: true });
+  const ttyErr = makeStreamCapture({ isTTY: true });
+  const code1 = await runCli(['status', '--dir', projectDir], {
+    stdout: ttyOut.stream,
+    stderr: ttyErr.stream,
+    cwd: projectDir,
+    homeDir,
+    env: {},
+    checkForUpdates: true,
+    updateFetchImpl: npmMockFetch,
+    currentVersion: '0.6.1',
+  });
+  assert.equal(code1, 0);
+  assert.match(ttyOut.read(), /View ID:/);
+  assert.match(ttyErr.read(), /\x1b\[1;33mWarning: Praxloop CLI update available \(0\.6\.1 -> 0\.7\.0\)\x1b\[0m/);
+  assert.equal(fs.existsSync(getUpdateCachePath(homeDir)), true);
+
+  // 2. --json stays strictly valid JSON with zero update notice on stdout or stderr
+  const jsonOut = makeStreamCapture({ isTTY: true });
+  const jsonErr = makeStreamCapture({ isTTY: true });
+  const code2 = await runCli(['status', '--dir', projectDir, '--json'], {
+    stdout: jsonOut.stream,
+    stderr: jsonErr.stream,
+    cwd: projectDir,
+    homeDir,
+    env: {},
+    checkForUpdates: true,
+    updateFetchImpl: npmMockFetch,
+    currentVersion: '0.6.1',
+  });
+  assert.equal(code2, 0);
+  assert.doesNotThrow(() => JSON.parse(jsonOut.read()));
+  assert.equal(jsonErr.read(), '');
+
+  // 3. PRAXLOOP_NO_UPDATE_NOTIFIER=1 suppresses warning completely
+  const quietOut = makeStreamCapture({ isTTY: true });
+  const quietErr = makeStreamCapture({ isTTY: true });
+  const code3 = await runCli(['status', '--dir', projectDir], {
+    stdout: quietOut.stream,
+    stderr: quietErr.stream,
+    cwd: projectDir,
+    homeDir,
+    env: { PRAXLOOP_NO_UPDATE_NOTIFIER: '1' },
+    checkForUpdates: true,
+    updateFetchImpl: npmMockFetch,
+    currentVersion: '0.6.1',
+  });
+  assert.equal(code3, 0);
+  assert.equal(quietErr.read(), '');
 });
