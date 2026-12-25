@@ -10,6 +10,7 @@ import {
   callMcpJsonRpc,
   CLAUDE_CODE_ADD_CMD,
   cleanPraxloopConfigs,
+  CLI_VERSION,
   detectCliBinaries,
   detectInstalledClientTargets,
   ensureReferencesDir,
@@ -28,30 +29,21 @@ import {
   validatePraxloopAnchor,
 } from './config.mjs';
 import {
-  detectClaudeStopHook,
-  installClaudeStopHook,
-  runStopHook,
-} from './hook.mjs';
-import {
-  clearSavedPreferences,
-  getPrefsPath,
-  readSavedPreferences,
-  setSavedPreference,
-} from './prefs.mjs';
-import { extractServerStateFromEnvelope, runSupervisorCommand } from './run.mjs';
-import {
   checkForCliUpdate,
+  checkForCliUpdateFromCache,
   DEFAULT_UPDATE_TIMEOUT_MS,
   formatUpdateWarning,
+  parseStrictSemver,
   shouldRunUpdateCheck,
   shouldUseYellowAnsi,
+  spawnBackgroundUpdateCheck,
 } from './update-check.mjs';
 
 export const MAX_LOCAL_EVIDENCE_BYTES = 25_000_000;
 export const MAX_VIDEO_EVIDENCE_BYTES = 250_000_000;
 export const MAX_HASH_FILES = 64;
 export const MAX_HASH_TOTAL_BYTES = 1_000_000_000;
-export const EXPECTED_MCP_SERVER_VERSION = '1.8.0';
+export const EXPECTED_MCP_SERVER_VERSION = '1.9.0';
 export const EXPECTED_MCP_TOOL_COUNT = 22;
 
 const VIDEO_EXTENSION_SET = new Set(REFERENCE_VIDEO_EXTENSIONS);
@@ -62,9 +54,7 @@ export function getMaxLocalEvidenceBytesForPath(filePath) {
 }
 
 export function getPackageVersion() {
-  const pkgPath = new URL('../package.json', import.meta.url);
-  const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
-  return pkg.version || '0.6.1';
+  return CLI_VERSION;
 }
 
 export function renderHelpText() {
@@ -108,7 +98,7 @@ export function renderHelpText() {
     '  --json                           Emit machine-readable JSON output',
     '',
     'Init options:',
-    '  --client <list>                  Comma-separated targets: claude-code,claude-desktop,cursor,antigravity,codex,gemini,opencode,windsurf',
+    '  --client <list>                  Comma-separated targets: claude-code,claude-desktop,cursor,vscode,antigravity,codex,gemini,opencode,windsurf',
     '  --dir <path>                     Target project directory (default: current directory)',
     '  --global                         Configure Cursor globally (~/.cursor/mcp.json)',
     '  --hook                           Install local Claude Code Stop hook (.claude/hooks/praxloop-stop.mjs)',
@@ -629,6 +619,7 @@ async function runDoctorCommand({ projectDir, homeDir, platform, env, fetchImpl,
   }
 
   // 6. ~/.praxloop-prefs.json
+  const { readSavedPreferences } = await import('./prefs.mjs');
   const prefsRead = readSavedPreferences(homeDir);
   if (!prefsRead.exists) {
     addCheck('saved_preferences', 'ok', `No ${prefsRead.prefsPath} (optional local defaults not set)`);
@@ -654,6 +645,7 @@ async function runDoctorCommand({ projectDir, homeDir, platform, env, fetchImpl,
     { binaries: bins, targets: detectedTargets }
   );
 
+  const { detectClaudeStopHook } = await import('./hook.mjs');
   const hookState = detectClaudeStopHook({ projectDir, homeDir });
   if (hookState.local.error || hookState.global.error) {
     addCheck(
@@ -686,15 +678,21 @@ async function runDoctorCommand({ projectDir, homeDir, platform, env, fetchImpl,
     });
     const text = await res.text();
     let detail = `HTTP ${res.status}`;
+    let bodyHealthy = true;
     try {
       const parsed = JSON.parse(text);
       if (parsed && typeof parsed === 'object') {
-        detail = `HTTP ${res.status} (status=${parsed.status || 'unknown'})`;
+        const statusStr = typeof parsed.status === 'string' ? parsed.status : 'unknown';
+        const dbPart = parsed.db_connected === false ? ', db_connected=false' : '';
+        detail = `HTTP ${res.status} (status=${statusStr}${dbPart})`;
+        if (parsed.db_connected === false || (typeof parsed.status === 'string' && parsed.status.toLowerCase() !== 'ok')) {
+          bodyHealthy = false;
+        }
       }
     } catch {
       // Non-JSON response
     }
-    addCheck('remote_healthz', res.ok ? 'ok' : 'error', `${healthUrl}: ${detail}`);
+    addCheck('remote_healthz', res.ok && bodyHealthy ? 'ok' : 'error', `${healthUrl}: ${detail}`);
   } catch (err) {
     const msg = redactSecrets(err instanceof Error ? err.message : String(err), [secretToken]);
     addCheck('remote_healthz', 'error', `${healthUrl}: unreachable (${msg})`);
@@ -727,20 +725,31 @@ async function runDoctorCommand({ projectDir, homeDir, platform, env, fetchImpl,
       { fetchImpl, timeoutMs: 5000 }
     );
     const toolsList = Array.isArray(toolsRpc?.result?.tools) ? toolsRpc.result.tools : [];
-    const versionOk = serverVersion === EXPECTED_MCP_SERVER_VERSION;
+    const parsedServerVer = parseStrictSemver(typeof serverVersion === 'string' ? serverVersion : '');
+    const parsedExpectedVer = parseStrictSemver(EXPECTED_MCP_SERVER_VERSION);
+    const versionCompatible = Boolean(
+      parsedServerVer &&
+        parsedExpectedVer &&
+        parsedServerVer[0] === parsedExpectedVer[0] &&
+        parsedServerVer[1] >= 8
+    );
     const toolsOk = toolsList.length === EXPECTED_MCP_TOOL_COUNT;
-    if (versionOk && toolsOk) {
+    if (versionCompatible && toolsOk) {
+      const minorDiffNote =
+        parsedServerVer[1] > parsedExpectedVer[1]
+          ? ' (newer minor server release; upgrade CLI if desired)'
+          : '';
       addCheck(
         'remote_mcp',
         'ok',
-        `${mcpUrl}: server v${serverVersion}, ${toolsList.length} tools`,
+        `${mcpUrl}: server v${serverVersion}, ${toolsList.length} tools${minorDiffNote}`,
         { version: serverVersion, tool_count: toolsList.length }
       );
     } else {
       addCheck(
         'remote_mcp',
         'error',
-        `${mcpUrl}: expected v${EXPECTED_MCP_SERVER_VERSION} and ${EXPECTED_MCP_TOOL_COUNT} tools, got v${serverVersion || 'unknown'} and ${toolsList.length} tools`,
+        `${mcpUrl}: expected v${EXPECTED_MCP_SERVER_VERSION} (1.8+) and ${EXPECTED_MCP_TOOL_COUNT} tools, got v${serverVersion || 'unknown'} and ${toolsList.length} tools`,
         { version: serverVersion || null, tool_count: toolsList.length }
       );
     }
@@ -754,7 +763,7 @@ async function runDoctorCommand({ projectDir, homeDir, platform, env, fetchImpl,
           method: 'tools/call',
           params: {
             name: 'get_next_step',
-            arguments: { project_token: validAnchor.project_token },
+            arguments: { project_token: validAnchor.project_token, summary_only: true },
           },
         },
         { fetchImpl, timeoutMs: 5000 }
@@ -796,6 +805,12 @@ async function runDoctorCommand({ projectDir, homeDir, platform, env, fetchImpl,
 }
 
 async function runPrefsCommand({ rest, flags, homeDir, interactive, stdin, stdout, stderr }) {
+  const {
+    clearSavedPreferences,
+    getPrefsPath,
+    readSavedPreferences,
+    setSavedPreference,
+  } = await import('./prefs.mjs');
   const action = (rest[0] || 'view').toLowerCase();
 
   if (action === 'path') {
@@ -1099,7 +1114,7 @@ async function runTailCommand({ projectDir, flags, fetchImpl, signal, stdout, st
                 jsonrpc: '2.0',
                 id: 'tail-report',
                 method: 'tools/call',
-                params: { name: 'get_project_report', arguments: { project_token: token } },
+                params: { name: 'get_project_report', arguments: { project_token: token, summary_only: true } },
               },
               { fetchImpl, timeoutMs: 5000 }
             );
@@ -1110,7 +1125,7 @@ async function runTailCommand({ projectDir, flags, fetchImpl, signal, stdout, st
                 jsonrpc: '2.0',
                 id: 'tail-next',
                 method: 'tools/call',
-                params: { name: 'get_next_step', arguments: { project_token: token } },
+                params: { name: 'get_next_step', arguments: { project_token: token, summary_only: true } },
               },
               { fetchImpl, timeoutMs: 5000 }
             );
@@ -1312,30 +1327,58 @@ export async function runCli(argv, io = {}) {
   const updateCheckEnabled = shouldRunUpdateCheck({ command, flags, env, io });
   const updateFetch = io.updateFetchImpl || (io.checkForUpdates ? fetchImpl : globalThis.fetch);
   const currentVersion = io.currentVersion || getPackageVersion();
-  const updateCheckPromise = updateCheckEnabled
-    ? checkForCliUpdate({
-        currentVersion,
-        homeDir,
-        fetchImpl: updateFetch,
-        now: io.now,
-        timeoutMs: io.updateTimeoutMs ?? DEFAULT_UPDATE_TIMEOUT_MS,
-        registryUrl: io.updateRegistryUrl,
-      })
-    : null;
+  const updateTimeoutMs = io.updateTimeoutMs ?? DEFAULT_UPDATE_TIMEOUT_MS;
+
+  let warningPrinted = false;
+  const emitUpdateResultWarning = (result) => {
+    if (warningPrinted || !result || !result.updateAvailable || !result.latestVersion) return;
+    const msg = formatUpdateWarning({
+      currentVersion: result.currentVersion || currentVersion,
+      latestVersion: result.latestVersion,
+      command,
+      useColor: shouldUseYellowAnsi(stderr, env),
+    });
+    if (msg) {
+      stderr.write(msg);
+      warningPrinted = true;
+    }
+  };
+
+  let updateCheckPromise = null;
+  if (updateCheckEnabled) {
+    const cachedResult = checkForCliUpdateFromCache({
+      currentVersion,
+      homeDir,
+      now: io.now,
+    });
+    if (cachedResult.updateAvailable && cachedResult.latestVersion) {
+      emitUpdateResultWarning(cachedResult);
+    } else if (cachedResult.needsRefresh) {
+      if (io.checkForUpdates === true && !io.nonBlockingUpdateCheck) {
+        updateCheckPromise = checkForCliUpdate({
+          currentVersion,
+          homeDir,
+          fetchImpl: updateFetch,
+          now: io.now,
+          timeoutMs: updateTimeoutMs,
+          registryUrl: io.updateRegistryUrl,
+        });
+      } else {
+        spawnBackgroundUpdateCheck({
+          currentVersion,
+          homeDir,
+          timeoutMs: updateTimeoutMs,
+          registryUrl: io.updateRegistryUrl,
+        });
+      }
+    }
+  }
 
   const emitUpdateWarningIfAvailable = async () => {
-    if (!updateCheckPromise) return;
+    if (!updateCheckPromise || warningPrinted) return;
     try {
       const result = await updateCheckPromise;
-      if (result && result.updateAvailable && result.latestVersion) {
-        const msg = formatUpdateWarning({
-          currentVersion: result.currentVersion || currentVersion,
-          latestVersion: result.latestVersion,
-          command,
-          useColor: shouldUseYellowAnsi(stderr, env),
-        });
-        if (msg) stderr.write(msg);
-      }
+      emitUpdateResultWarning(result);
     } catch {
       // Never let update check errors affect CLI exit behavior
     }
@@ -1522,6 +1565,7 @@ async function runCliCommand({
         });
       }
       if (installHook) {
+        const { installClaudeStopHook } = await import('./hook.mjs');
         hookResult = installClaudeStopHook({
           projectDir,
           homeDir,
@@ -1628,6 +1672,7 @@ async function runCliCommand({
   }
 
   if (command === 'hook-stop') {
+    const { runStopHook } = await import('./hook.mjs');
     return await runStopHook({
       stdin,
       stdout,
@@ -1650,13 +1695,11 @@ async function runCliCommand({
     }
     let parsedUrl;
     try {
-      parsedUrl = new URL(rawUrl.trim());
-    } catch {
-      stderr.write(`Error: Invalid live_dashboard_url in ${read.anchorPath}\n`);
-      return 1;
-    }
-    if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
-      stderr.write(`Error: Unsupported URL protocol "${parsedUrl.protocol}"\n`);
+      parsedUrl = validateEndpointUrl(rawUrl.trim());
+    } catch (err) {
+      stderr.write(
+        `Error: Invalid live_dashboard_url in ${read.anchorPath} (${redactSecrets(err instanceof Error ? err.message : String(err), [read.anchor.project_token])})\n`
+      );
       return 1;
     }
     const safeUrl = parsedUrl.toString();
@@ -1671,8 +1714,10 @@ async function runCliCommand({
   }
 
   if (command === 'run') {
+    const { runSupervisorCommand } = await import('./run.mjs');
     return await runSupervisorCommand({
       projectDir,
+      homeDir,
       flags,
       env,
       platform,
@@ -1686,6 +1731,8 @@ async function runCliCommand({
       backoffMs: io.backoffMs,
       zeroProgressBackoffsMs: io.zeroProgressBackoffsMs,
       signal: io.signal,
+      interactive: isInteractive,
+      stdin,
       stdout,
       stderr,
     });
@@ -1727,7 +1774,7 @@ async function runCliCommand({
               method: 'tools/call',
               params: {
                 name: 'get_project_report',
-                arguments: { project_token: a.project_token },
+                arguments: { project_token: a.project_token, summary_only: true },
               },
             },
             { fetchImpl, timeoutMs: 8000 }
@@ -1742,7 +1789,7 @@ async function runCliCommand({
               method: 'tools/call',
               params: {
                 name: 'get_next_step',
-                arguments: { project_token: a.project_token },
+                arguments: { project_token: a.project_token, summary_only: true },
               },
             },
             { fetchImpl, timeoutMs: 8000 }
@@ -1760,6 +1807,7 @@ async function runCliCommand({
         return 1;
       }
 
+      const { extractServerStateFromEnvelope } = await import('./run.mjs');
       const live = extractServerStateFromEnvelope(envelope);
       const livePayload = {
         anchor_path: read.anchorPath,
@@ -1855,16 +1903,22 @@ async function runCliCommand({
       });
       const text = await res.text();
       let summary = `HTTP ${res.status}`;
+      let bodyHealthy = true;
       try {
         const json = JSON.parse(text);
         if (json && typeof json === 'object') {
-          summary = `HTTP ${res.status} (status=${json.status || 'unknown'})`;
+          const statusStr = typeof json.status === 'string' ? json.status : 'unknown';
+          const dbPart = json.db_connected === false ? ', db_connected=false' : '';
+          summary = `HTTP ${res.status} (status=${statusStr}${dbPart})`;
+          if (json.db_connected === false || (typeof json.status === 'string' && json.status.toLowerCase() !== 'ok')) {
+            bodyHealthy = false;
+          }
         }
       } catch {
         // Non-JSON response
       }
       stdout.write(`  ${PRAXLOOP_HEALTH_URL}: ${summary}\n`);
-      serverOk = res.ok;
+      serverOk = res.ok && bodyHealthy;
     } catch (err) {
       stderr.write(
         `  ${PRAXLOOP_HEALTH_URL}: unreachable (${err instanceof Error ? err.message : String(err)})\n`

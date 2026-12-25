@@ -2,7 +2,24 @@
 
 All notable updates to Praxloop are listed here.
 
-## [0.6.1] - 2026-12-23
+## [v1.9.0] - 2026-12-25
+
+Documents MCP server `v1.9.0` (GitHub tag/release `v1.9.0`, Official MCP Registry `1.9.0`, Native Plugins `1.9.0`) and CLI `0.7.0`. Preserves the exact **22** MCP tools, **4** prompts, **5** resource templates + `ui://praxloop/tracker.html`, and zero external CLI runtime dependencies.
+
+### Security & Safety
+- **Explicit Local Auto-Approve & Guarded Child Spawns (`cli/` `0.7.0`):** `npx praxloop run` now requires an explicit local opt-in (`--auto-approve`, `PRAXLOOP_AUTO_APPROVE=1`, or interactive TTY confirmation) before enabling skip-permission flags locally, gates `cursor-agent` `--force`, `--approve-mcps`, and `--trust` strictly behind `autoApprove`, adds temporary `PATH` wrapper shims blocking unattended `git push`, `gh`, `npm publish`, and `cargo publish` across all 6 CLIs, adds `--sandbox workspace-write` on `codex exec`, and escapes `%`, `!`, and trailing backslashes in Windows `cmd.exe` fallback paths.
+- **URL Validation & Auth/Transport Hardening:** `praxloop open` validates `live_dashboard_url` with `validateEndpointUrl()` to block non-loopback `http:` and link-local addresses; server sessions support immediate server-side logout revocation, strict `style-src 'self'` CSP without external font leaks, `https://`-only broadcast links, and `event.source` origin checks on `ui://praxloop/tracker.html`.
+
+### Added
+- **First-Class `vscode`, `codex`, and `gemini_cli` Client Support:** Added `vscode` to `npx praxloop init` (writing `.vscode/mcp.json` under `servers.praxloop` with `.bak` backups), added `codex` and `gemini_cli` as first-class client profiles, aligned `windsurf` lead CLI mapping, and added failover pre-checks in `npx praxloop run` that prefer MCP-configured CLIs and warn when a fallback CLI has not been initialized yet.
+- **Examples, CI & Repo Hygiene Checks:** Added `examples/praxloop-rules.example.md` and `examples/starter-prompts.md`, expanded `.github/ISSUE_TEMPLATE/bug_report.yml` (`OpenCode`, `Windsurf`, `0.7.0`), and added `scripts/verify-repo-hygiene.mjs` + CI checks for manifests, copy hygiene, and version parity.
+
+### Performance & Reliability
+- **Lightweight `summary_only` Polling & Non-Blocking CLI Update Checks (`cli/` `0.7.0`):** `hook-stop`, `tail`, `status --live`, `doctor`, and `run` pass `summary_only: true` for fast status polling; `update-check` reads local cache synchronously and refreshes in a detached background process with 1-hour negative-cache backoff on offline errors; `commands.mjs` lazy-loads heavy modules, reuses cached CLI binary detection, and scans `confighistory` in one pass.
+- **Supervisor Loop & Diagnostics Reliability:** `npx praxloop run` clears `runner_cooldown` in `finally` across all exit paths, tracks `accepted_iteration` alongside `pollSucceeded` so transient network errors never trip `zero_progress`, throttles ANSI panel redraws (~65 ms), uses a chunk ring buffer for tail logs and a reusable Windows wake-lock helper, and `praxloop doctor` / `praxloop check` treat `db_connected: false` as unhealthy while accepting compatible `1.8+` server minor releases.
+- **Antigravity Config Standardization:** Unified `mcp_config.json` and plugin manifests to `"serverUrl": "https://praxloop.pro/mcp"` and fixed `CHANGELOG.md` release heading ordering.
+
+## [CLI 0.6.1] - 2026-12-23
 
 CLI patch release (`praxloop@0.6.1`; MCP server remains `v1.8.0`). Preserves zero external runtime dependencies.
 
@@ -24,7 +41,7 @@ Documents MCP server `v1.8.0` (GitHub tag/release `v1.8.0`, Official MCP Registr
 - **MCP App Tracker Sync & Stale-State Self-Healing (`ui://praxloop/tracker.html`):** Updated `tracker.html` (`1.8.0`) to parse both `structuredContent` and JSON `content[0].text` fallback, accurately map all 16 phases across stages 1..5, and keep `get_next_step` recovery envelopes truthful. Added automatic stale-state reconciliation on `get_next_step` (reconciling open bugs into `BUG_FIX_LOOP` / `BUG_LIVE_REVERIFY`, keeping `infinite_loop: true` synchronized with `mode: "full_autopilot"`, aligning `active_round_folder` with the active Visual Review round, and scoping active Loop Improvements paths cleanly to the current cycle).
 - **Live Tracker & Engine Fixes:** Fixed `submit_bug_fix` bug `Attempts` counter stuck at `0` on 1-shot fixes, prevented `submit_milestone_build` from advancing to `LIVE_ACTION_VERIFICATION` while open bugs exist, enabled `report_bug` from `PHASE_2_MILESTONE_BUILD`, deduplicated `local_evidence_paths` across storage, `/p/:viewId`, and `.md` exports, switched display truncation to word boundaries, fixed `1 run` grammar, clarified open vs total bug counts, removed empty `src=""` on the hidden lightbox `<img>`, and added `superseded_rule_ids` replacement + `PACK-*` conflict guidance in `control_project(action="update_rules")`.
 
-## [1.9.0] - 2026-12-23
+## [v1.7.0] - 2026-12-23
 
 Documents MCP server `v1.7.0` (GitHub tag/release `v1.7.0` and Official MCP Registry `1.7.0`) and CLI `0.5.0`. Preserves the exact **22** MCP tools, **4** prompts, **5** resource templates, and **0** new database tables, and adds **1** static MCP App resource (`ui://praxloop/tracker.html`).
 
@@ -41,7 +58,7 @@ Documents MCP server `v1.7.0` (GitHub tag/release `v1.7.0` and Official MCP Regi
 - **25 Local-Only References & Extended Media Types:** Raised `MAX_REFERENCE_FILES` and `MAX_LOCAL_EVIDENCE_PER_CALL` from `10`/`20` to `25`, expanded local-only `.praxloop/references/` to images (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.svg`), videos (`.mp4`, `.webm`, `.mov`, `.mkv`, up to 250 MB locally), and documents (`.txt`, `.md`, `.pdf`, `.json`, up to 25 MB locally) with strict traversal/secret/script blocking and zero remote uploads, and directed agents to scan `.praxloop/references/` across discovery, blueprint, visual review, and Infinite Loop.
 - **8 Project Types & Smart Infinite Loop Directives:** Clarified the 8 Project Types (`7 specialized check packs + General Projects & Custom Workflows fallback`) to highlight video creation/editing (`HyperFrames`, `Remotion`, `FFmpeg`), automation, data/ML, and custom workflows, and updated Infinite Loop directives to deepen existing craft first and reject bloat or unrequested paid APIs while preserving 100% non-self-pausing continuation.
 
-## [1.8.0] - 2026-12-20
+## [v1.6.0] - 2026-12-20
 
 Documents MCP server `v1.6.0` (GitHub tag/release `v1.6.0` and Official MCP Registry `1.6.0`) and CLI `0.4.0`. Preserves the exact **22** MCP tools, **4** prompts, **5** resource templates, and **0** new database tables.
 
@@ -54,7 +71,7 @@ Documents MCP server `v1.6.0` (GitHub tag/release `v1.6.0` and Official MCP Regi
 ### Changed
 - **Server & Registry Target (`1.6.0`):** Updated `server.json` and `praxloop doctor` expected MCP server version check to `1.6.0` (`22` tools).
 
-## [1.7.0] - 2026-12-19
+## [v1.5.0] - 2026-12-19
 
 Documents MCP server `v1.5.0` (GitHub tag/release `v1.5.0` and Official MCP Registry `1.5.0`) and CLI `0.3.0`. Preserves the exact **22** MCP tools, **4** prompts, **5** resource templates, and **0** new database tables.
 
@@ -69,7 +86,7 @@ Documents MCP server `v1.5.0` (GitHub tag/release `v1.5.0` and Official MCP Regi
 - **Role-Mapping Pruning on `control_project(action="use")`:** Updating `enabled_clis` automatically prunes or remaps stale `cli_role_mapping` entries so multi-CLI failover and worker routing stay consistent.
 - **`praxloop doctor` Server Target:** Updated expected MCP server version check to `1.5.0` (`22` tools).
 
-## [1.6.0] - 2026-12-19
+## [v1.4.0] - 2026-12-19
 
 Documents MCP server `v1.4.0` (GitHub tag/release `v1.4.0` and Official MCP Registry `1.4.0`) and CLI `0.2.0`. Preserves the exact **22** MCP tools, **4** prompts, **5** resource templates, and **0** new database tables.
 
@@ -83,21 +100,21 @@ Documents MCP server `v1.4.0` (GitHub tag/release `v1.4.0` and Official MCP Regi
 ### Fixed
 - **Infinite Loop Never Self-Stops or Asks Confirmation:** When `infinite_loop` is enabled, `PHASE_0B_PREP` (`submit_prep`) no longer emits `requires_user_confirmation` on executable skill install scripts (auto-installing selected skills cleanly), effective execution mode stays `full_autopilot` across setup/checkpoints/controls, and the loop never enters `AWAITING_BLUEPRINT_APPROVAL`, `AWAITING_USER_ACCEPTANCE`, or `PRODUCTION_COMPLETE` to stop (healing any legacy project found in those phases). Cycle counts and runtime remain strictly unlimited, the 1-by-1 11-step `AWAITING_USER_SETUP` interview remains untouched, and stopping happens only when the user explicitly pauses or stops Infinite Loop.
 
-## [1.5.2] - 2026-12-17
+## [v1.3.1] - 2026-12-17
 
 Documents MCP server `v1.3.1` (GitHub tag/release `v1.3.1` and Official MCP Registry `1.3.1`).
 
 ### Added
 - **In-Place Setup Reconfiguration (`control_project` `action: "reset_setup"`):** Allows re-running the full 1-by-1 `AWAITING_USER_SETUP` interview on an existing project while keeping the exact same `.praxloop.json`, `project_token`, `view_id`, milestones, requirements, bugs, docs, tasks, and cycle history. Existing rules stay visible in step 5b (and are cleared if you explicitly deny `user_rules`). Over MCP, `reset_setup` requires `user_explicitly_requested: true` and a verbatim `user_message_quote` (2 to 500 characters) so agents cannot restart setup on their own (`SELF_RESET_SETUP_FORBIDDEN`). Once the final question completes, Praxloop returns directly to your saved phase (handling clean phase exits if `infinite_loop`, `multi_cli`, `plan_review`, or `blueprint_and_uat` changed, and exempting reconfiguring projects from the 24-hour empty-setup cleanup). Keeps the exact **22** MCP tools, **4** prompts, and **5** resource templates.
 
-## [1.5.1] - 2026-12-17
+## [CLI 0.1.0] - 2026-12-17
 
 Published the standalone `praxloop` CLI helper (`0.1.0` on npm) and added its source under `cli/`.
 
 ### Added
 - **Praxloop CLI (`npx praxloop`, `0.1.0`):** Zero-dependency Node.js 22 package (`cli/`) providing `init`, `open`, `status`, `check`, `help`, and `--version`. `init` detects installed coding clients (`claude-code`, `claude-desktop`, `cursor`, `antigravity`, `codex`, `gemini`), writes `.bak` backups before editing existing config files, preserves existing server entries, supports `--client`, `--dir`, `--global`, `--yes`, and `--no-exec`, and appends `.praxloop.json`, `.praxloop-old.json`, and `.praxloop/` to `.gitignore`.
 
-## [1.5.0] - 2026-12-17
+## [v1.3.0] - 2026-12-17
 
 Documents MCP server `v1.3.0` (GitHub tag/release `v1.3.0` and Official MCP Registry `1.3.0`).
 
@@ -114,7 +131,7 @@ Documents MCP server `v1.3.0` (GitHub tag/release `v1.3.0` and Official MCP Regi
 - **Stronger Visual & Read-Only Anti-Cheat Verification:** Non-displayless `submit_visual_review` calls require `{ path, size_bytes, sha256 }` metadata objects in `inspected_files` (with at least 2 distinct `sha256` hashes when `frames_captured_count >= 3`), positive `pixel_diff_percent` or `changed_pixels_count` when `pixel_diff_verified` is `true`, and `git_status_before` / `git_status_after` (or `not_a_git_repo: true`) on read-only child tasks in `submit_task_result` to verify zero unauthorized workspace edits outside `.praxloop/visual-review/` and `.praxloop/loop-evidences/`.
 - **24-Hour Empty Setup Cleanup & Session/Origin Hardening:** Unclaimed anonymous projects left in `AWAITING_USER_SETUP` with `0` milestones are now removed after 24 hours of inactivity (active anonymous projects with milestones keep the 30-day inactivity window), legacy unprefixed session cookie signatures were removed, and production `/api/*` writes reject requests missing both `Origin` and `Referer`. Keeps the exact **22** MCP tools, **4** prompts, and **5** resource templates.
 
-## [1.4.0] - 2026-12-16
+## [v1.2.0] - 2026-12-16
 
 Documents MCP server `v1.2.0` (GitHub tag/release `v1.2.0` and Official MCP Registry `1.2.0`).
 
@@ -131,14 +148,14 @@ Documents MCP server `v1.2.0` (GitHub tag/release `v1.2.0` and Official MCP Regi
 - **Role-Based Child CLI Permissions:** The host CLI keeps full permission, child CLIs assigned to `coding` (Programmer) may edit only host-assigned `owned_files`, and all other child-CLI roles (`research`, `docs`, `architecture`, `ui_design`, `qa_audit`) plus all review tasks (`__PLAN_REVIEW__`, `__VISUAL_REVIEW__`, `__LOOP_IMPROVEMENT__`) are strictly read-only (`touched_files: []` enforced server-side, `cli_auto_approve` suppressed, Codex `--sandbox read-only` except during live `PHASE_2B_VISUAL_REVIEW` execution).
 - **Single `.praxloop.json` & Anchor Rules:** Standardized on one flat 5-field `.praxloop.json` (plus `.praxloop-old.json` backup only when explicitly starting a separate project in the same directory) and printing `live_dashboard_url` in chat after `start_project` and after setup completion.
 
-## [1.3.1] - 2026-12-16
+## [v1.1.1] - 2026-12-16
 
 ### Fixed
 - **Enforced 1-by-1 Initial Setup on MCP:** Removed `skip_setup_questions` and inline `setup` overrides from `start_project`, and removed batch `answers` from `submit_setup` over MCP so clients cannot silently skip the initial setup interview or downgrade new projects to legacy defaults. `start_project` enters `AWAITING_USER_SETUP` unless an existing local `~/.praxloop-prefs.json` passed via `saved_preferences` already answers every question, `submit_setup` accepts only the single active question in order after pausing for the user reply, and `control_project` only allows `pause` or `continue` during `AWAITING_USER_SETUP`.
 - **Setup Answers & Inline Evidence on Live Progress Page:** Added a read-only **Setup Answers** section to `https://praxloop.pro/p/:viewId` showing workflow version, client, environment, and each setup question's decision and active setting (or skipped legacy status for older projects). Verification cards now display submitted summaries, commands, tested actions, per-requirement observations, final audit evidence, and screenshot-unavailable reasons inline (with raw test output still expandable), populate the requirement `Result` column with observed `req_checks` text, and show the update refresh banner directly in the page header.
 - **Claude Desktop Client Detection:** Recognized `Claude-User` and `claude-ai` user agents as `claude_desktop`.
 
-## [1.3.0] - 2026-12-15
+## [v1.1.0] - 2026-12-15
 
 Documents MCP server `v1.1.0` (GitHub tag/release `v1.1.0` and Official MCP Registry `1.1.0`).
 
@@ -156,7 +173,7 @@ Documents MCP server `v1.1.0` (GitHub tag/release `v1.1.0` and Official MCP Regi
 - **Tighter `v2` Verification & Final Audit:** `submit_milestone_build` requires non-empty `build_output` and `tests_output` (at least 5 characters each) on local/sandbox environments. `submit_live_verification` checks per-requirement `req_checks` (including `chat_only`). Non-chat `v2` visual packs (`web_saas`, `game_2d`, `game_3d`, `mobile_desktop`) require at least 1 screenshot or `screenshot_unavailable_reason` (at least 10 characters) on live verification and final audit until the 12-screenshot project cap is reached (120 KB max each, up to 2 per call, 4 max per bug). `submit_final_audit` accepts `screenshots` and requires written `security_evidence`, `performance_evidence`, and `error_handling_evidence` (at least 15 characters each).
 - **Blueprint Revision Support:** `approve_blueprint` now accepts `approved: false` with optional revision `notes` to return to `PHASE_1_BLUEPRINT`.
 
-## [1.2.0] - 2026-03
+## [v1.0.2] - 2026-03
 
 ### Added
 - **Official MCP Registry Listing:** Published `pro.praxloop/praxloop` `v1.0.0` to the Official MCP Registry (`https://registry.modelcontextprotocol.io`).
@@ -167,13 +184,13 @@ Documents MCP server `v1.1.0` (GitHub tag/release `v1.1.0` and Official MCP Regi
 ### Changed
 - **Build Check Clarity & Runner Compatibility:** Fixed test-output matching for runners reporting `fail 0`, updated MCP code checks so user projects may freely include their own AI-related wording, and displayed rejected build-check counts clearly on the project page when zero runtime bugs are open.
 
-## [1.1.0] - 2026-03
+## [v1.0.1] - 2026-03
 
 ### Added
 - **Google and GitHub Sign-In:** Sign in at `https://praxloop.pro/auth` with Google, GitHub, or email and password.
 - **Redesigned Web Portal & Brand Mark:** New monochrome interface, custom geometric Praxloop logo, and dedicated `/status`, `/privacy`, and `/terms` pages.
 
-## [1.0.0] - 2026-03
+## [v1.0.0] - 2026-03
 
 ### Added
 - **Hosted MCP Endpoint (`https://praxloop.pro/mcp`):** Free, keyless remote MCP server with persistent project state across reconnects and client switches.

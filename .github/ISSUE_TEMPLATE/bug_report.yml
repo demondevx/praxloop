@@ -20,6 +20,8 @@ body:
         - Cursor
         - VS Code
         - Antigravity
+        - OpenCode
+        - Windsurf
         - Claude Desktop
         - Codex CLI
         - Gemini CLI
@@ -51,7 +53,7 @@ body:
     attributes:
       label: CLI version (optional)
       description: Output of `npx praxloop --version` if using the CLI.
-      placeholder: "0.4.0"
+      placeholder: "0.7.0"
     validations:
       required: false
 
@@ -107,5 +109,13 @@ body:
       label: Live progress URL (optional)
       description: Optional read-only https://praxloop.pro/p/... link. Never paste your project_token.
       placeholder: https://praxloop.pro/p/...
+    validations:
+      required: false
+
+  - type: textarea
+    id: doctor_output
+    attributes:
+      label: Output of `npx praxloop doctor` (optional)
+      description: Paste redacted output of `npx praxloop doctor` (tokens are masked automatically).
     validations:
       required: false

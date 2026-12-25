@@ -1,10 +1,13 @@
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { assertNotSymlink, CLI_USER_AGENT, safeJsonParse } from './config.mjs';
 
 export const NPM_LATEST_URL = 'https://registry.npmjs.org/praxloop/latest';
 export const UPDATE_CACHE_FILENAME = '.praxloop-update-check.json';
 export const UPDATE_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+export const UPDATE_NEGATIVE_CACHE_TTL_MS = 60 * 60 * 1000;
 export const DEFAULT_UPDATE_TIMEOUT_MS = 1200;
 
 const SILENT_UPDATE_COMMANDS = new Set(['', 'help', 'hash', 'hook-stop']);
@@ -74,14 +77,21 @@ export function readUpdateCache(homeDir, nowMs = Date.now()) {
     const parsed = safeJsonParse(raw);
     if (!parsed || typeof parsed !== 'object') return null;
     const checkedAt = Number(parsed.checked_at);
+    if (!Number.isFinite(checkedAt)) return null;
+    const ageMs = nowMs - checkedAt;
+
+    if (parsed.latest_version === null) {
+      const fresh = ageMs >= 0 && ageMs < UPDATE_NEGATIVE_CACHE_TTL_MS;
+      return { fresh, latestVersion: null, checkedAt, negative: true };
+    }
+
     const latestVersion =
       typeof parsed.latest_version === 'string' && parseStrictSemver(parsed.latest_version)
         ? parsed.latest_version.trim()
         : null;
-    if (!Number.isFinite(checkedAt) || !latestVersion) return null;
-    const ageMs = nowMs - checkedAt;
+    if (!latestVersion) return null;
     const fresh = ageMs >= 0 && ageMs < UPDATE_CACHE_TTL_MS;
-    return { fresh, latestVersion, checkedAt };
+    return { fresh, latestVersion, checkedAt, negative: false };
   } catch {
     return null;
   }
@@ -107,6 +117,125 @@ export function writeUpdateCache(homeDir, latestVersion, nowMs = Date.now()) {
   }
 }
 
+export function writeNegativeUpdateCache(homeDir, nowMs = Date.now()) {
+  try {
+    if (!homeDir) return false;
+    const cachePath = getUpdateCachePath(homeDir);
+    assertNotSymlink(cachePath);
+    const payload = JSON.stringify(
+      {
+        checked_at: Math.floor(nowMs),
+        latest_version: null,
+      },
+      null,
+      2
+    ) + '\n';
+    fs.writeFileSync(cachePath, payload, { encoding: 'utf8', mode: 0o600 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function checkForCliUpdateFromCache({ currentVersion, homeDir, now = () => Date.now() } = {}) {
+  const safeCurrent = parseStrictSemver(currentVersion) ? currentVersion.trim() : null;
+  if (!safeCurrent) {
+    return {
+      updateAvailable: false,
+      currentVersion: currentVersion || null,
+      latestVersion: null,
+      fromCache: false,
+      needsRefresh: false,
+    };
+  }
+  const nowMs = typeof now === 'function' ? now() : Date.now();
+  const cached = readUpdateCache(homeDir, nowMs);
+  if (!cached) {
+    return {
+      updateAvailable: false,
+      currentVersion: safeCurrent,
+      latestVersion: null,
+      fromCache: false,
+      needsRefresh: true,
+    };
+  }
+  if (cached.negative) {
+    return {
+      updateAvailable: false,
+      currentVersion: safeCurrent,
+      latestVersion: null,
+      fromCache: cached.fresh,
+      needsRefresh: !cached.fresh,
+    };
+  }
+  return {
+    updateAvailable: isNewerSemver(cached.latestVersion, safeCurrent),
+    currentVersion: safeCurrent,
+    latestVersion: cached.latestVersion,
+    fromCache: true,
+    needsRefresh: !cached.fresh,
+  };
+}
+
+export function spawnBackgroundUpdateCheck({
+  currentVersion,
+  homeDir,
+  timeoutMs = DEFAULT_UPDATE_TIMEOUT_MS,
+  registryUrl = NPM_LATEST_URL,
+  spawnImpl = spawn,
+} = {}) {
+  try {
+    if (!homeDir || !parseStrictSemver(currentVersion)) return false;
+    const selfPath = fileURLToPath(import.meta.url);
+    const script = [
+      'import { pathToFileURL } from "node:url";',
+      'const mod = await import(pathToFileURL(process.env.PRAXLOOP_UPDATE_MOD).href);',
+      'await mod.checkForCliUpdate({',
+      '  currentVersion: process.env.PRAXLOOP_UPDATE_CUR,',
+      '  homeDir: process.env.PRAXLOOP_UPDATE_HOME,',
+      '  timeoutMs: Number(process.env.PRAXLOOP_UPDATE_TIMEOUT || 1200),',
+      '  registryUrl: process.env.PRAXLOOP_UPDATE_URL,',
+      '});',
+    ].join(' ');
+    const child = spawnImpl(process.execPath, ['--input-type=module', '-e', script], {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+      shell: false,
+      env: {
+        ...process.env,
+        PRAXLOOP_UPDATE_MOD: selfPath,
+        PRAXLOOP_UPDATE_CUR: currentVersion.trim(),
+        PRAXLOOP_UPDATE_HOME: homeDir,
+        PRAXLOOP_UPDATE_TIMEOUT: String(timeoutMs),
+        PRAXLOOP_UPDATE_URL: registryUrl,
+      },
+    });
+    child?.unref?.();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function fetchWithTimeoutRace(fetchImpl, url, init, timeoutMs) {
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    return await fetchImpl(url, init);
+  }
+  let timer = null;
+  try {
+    return await Promise.race([
+      fetchImpl(url, init),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Update check timed out')), timeoutMs);
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export async function checkForCliUpdate({
   currentVersion,
   homeDir,
@@ -123,6 +252,14 @@ export async function checkForCliUpdate({
   const nowMs = typeof now === 'function' ? now() : Date.now();
   const cached = readUpdateCache(homeDir, nowMs);
   if (cached && cached.fresh) {
+    if (cached.negative) {
+      return {
+        updateAvailable: false,
+        currentVersion: safeCurrent,
+        latestVersion: null,
+        fromCache: true,
+      };
+    }
     return {
       updateAvailable: isNewerSemver(cached.latestVersion, safeCurrent),
       currentVersion: safeCurrent,
@@ -132,25 +269,33 @@ export async function checkForCliUpdate({
   }
 
   try {
-    const res = await fetchImpl(registryUrl, {
-      method: 'GET',
-      headers: {
-        Accept: 'application/json',
-        'User-Agent': CLI_USER_AGENT,
+    const res = await fetchWithTimeoutRace(
+      fetchImpl,
+      registryUrl,
+      {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          'User-Agent': CLI_USER_AGENT,
+        },
+        redirect: 'error',
+        signal: AbortSignal.timeout(timeoutMs),
       },
-      redirect: 'error',
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+      timeoutMs
+    );
     if (!res || !res.ok) {
+      writeNegativeUpdateCache(homeDir, nowMs);
       return { updateAvailable: false, currentVersion: safeCurrent, latestVersion: null, fromCache: false };
     }
     const text = await res.text();
     if (!text || text.length > 65536) {
+      writeNegativeUpdateCache(homeDir, nowMs);
       return { updateAvailable: false, currentVersion: safeCurrent, latestVersion: null, fromCache: false };
     }
     const data = safeJsonParse(text);
     const rawLatest = typeof data?.version === 'string' ? data.version.trim() : '';
     if (!parseStrictSemver(rawLatest)) {
+      writeNegativeUpdateCache(homeDir, nowMs);
       return { updateAvailable: false, currentVersion: safeCurrent, latestVersion: null, fromCache: false };
     }
 
@@ -162,6 +307,7 @@ export async function checkForCliUpdate({
       fromCache: false,
     };
   } catch {
+    writeNegativeUpdateCache(homeDir, nowMs);
     return { updateAvailable: false, currentVersion: safeCurrent, latestVersion: null, fromCache: false };
   }
 }

@@ -1,7 +1,7 @@
 {
   "name": "praxloop",
   "displayName": "Praxloop",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "description": "Free remote MCP server that guides coding agents through planning, live runtime verification, and bug-fix loops with a live progress tracker.",
   "logo": "assets/logo.svg",
   "skills": "./skills",

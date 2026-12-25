@@ -18,9 +18,13 @@ import {
   callMcpJsonRpc,
   CLAUDE_CODE_ADD_CMD,
   cleanPraxloopConfigs,
+  clearDetectCliBinariesCache,
   CLI_USER_AGENT,
+  detectCliBinaries,
   detectInstalledClientTargets,
+  getNextArchivedConfigName,
   inspectPraxloopConfigHygiene,
+  isClientConfiguredForCli,
   maskProjectToken,
   mergeCodexTomlConfig,
   mergeJsonMcpConfig,
@@ -32,19 +36,25 @@ import {
 } from '../src/config.mjs';
 import { evaluateStopHookEnvelope, runStopHook } from '../src/hook.mjs';
 import {
+  acquireWakeLock,
   applyRunOverrides,
   buildAgentSpawnSpec,
+  buildCmdExeCommandLine,
   buildSupervisorPrompt,
+  createUnsafeCommandShimDir,
+  createWakeLockManager,
   detectContextOrTurnLimit,
   extractServerStateFromEnvelope,
   formatDurationCompact,
   formatFailoverRail,
   killProcessTree,
   mapCliBinaryToClientName,
+  mapClientNameToCliBinary,
   parseRateLimitSignal,
   parseResetTimestamp,
   PRODUCTION_COMPLETE_STAR_NOTE,
   renderStatusPanel,
+  reportRunnerCooldown,
   resolveAgentOrder,
   shouldExitSupervisor,
   shouldPrintStarNote,
@@ -57,9 +67,11 @@ import {
   getUpdateCachePath,
   isNewerSemver,
   parseStrictSemver,
+  readUpdateCache,
   shouldRunUpdateCheck,
   shouldUseYellowAnsi,
   UPDATE_CACHE_TTL_MS,
+  UPDATE_NEGATIVE_CACHE_TTL_MS,
 } from '../src/update-check.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -116,7 +128,7 @@ function readReqBody(req) {
 
 test('--version and help output via CLI entrypoint', () => {
   const ver = execFileSync(process.execPath, [BIN_PATH, '--version'], { encoding: 'utf8' }).trim();
-  assert.equal(ver, '0.6.1');
+  assert.equal(ver, '0.7.0');
 
   const help = execFileSync(process.execPath, [BIN_PATH, 'help'], { encoding: 'utf8' });
   assert.match(help, /praxloop run/);
@@ -139,7 +151,7 @@ function makeOfflineFetch() {
   };
 }
 
-function makeMockMcpHandshakeFetch({ version = '1.8.0', toolCount = 22, sse = false } = {}) {
+function makeMockMcpHandshakeFetch({ version = '1.9.0', toolCount = 22, sse = false } = {}) {
   return async (url, init = {}) => {
     const body = JSON.parse(String(init.body || '{}'));
     let rpcPayload;
@@ -1367,8 +1379,10 @@ test('hash enforces workspace containment unless --allow-external is set and rej
   try {
     fs.symlinkSync(insideTarget, symlinkPath);
     symlinkCreated = true;
-  } catch {
-    // Windows unprivileged environments may disallow file symlinks
+  } catch (err) {
+    if (!(process.platform === 'win32' && err?.code === 'EPERM')) {
+      throw err;
+    }
   }
   if (symlinkCreated) {
     const symErr = makeStreamCapture();
@@ -1650,14 +1664,14 @@ test('buildAgentSpawnSpec and unwrapWindowsCmdShim enforce safe argv, single-lin
   assert.equal(claudeSpec.args[claudeSpec.args.length - 1], 'Line one Line two');
   assert.equal(claudeSpec.env.PRAXLOOP_SUPERVISOR_UNSAFE_BLOCK, '1');
 
-  // Codex spec: exec --full-auto, never --dangerously-bypass-approvals-and-sandbox
+  // Codex spec: exec --full-auto --sandbox workspace-write, never --dangerously-bypass-approvals-and-sandbox
   const codexSpec = buildAgentSpawnSpec('codex', {
     prompt: 'Do work',
     autoApprove: true,
     resolvedPath: '/usr/bin/codex',
     platform: 'linux',
   });
-  assert.deepEqual(codexSpec.args, ['exec', '--full-auto', 'Do work']);
+  assert.deepEqual(codexSpec.args, ['exec', '--full-auto', '--sandbox', 'workspace-write', 'Do work']);
   assert.equal(codexSpec.args.includes('--dangerously-bypass-approvals-and-sandbox'), false);
 });
 
@@ -2211,7 +2225,7 @@ test('run kills child process tree cleanly on AbortSignal / SIGINT', async (t) =
   makeFakeExecutable(
     binDir,
     'claude',
-    `setInterval(() => {}, 1000);`
+    `console.log('CHILD_READY'); setInterval(() => {}, 1000);`
   );
 
   const baseUrl = await startMockServer(t, async (req, res) => {
@@ -2246,9 +2260,21 @@ test('run kills child process tree cleanly on AbortSignal / SIGINT', async (t) =
   const abortController = new AbortController();
   const out = makeStreamCapture();
   let killCalls = 0;
+  let childReadyTriggered = false;
+  const signalAwareStdout = {
+    ...out.stream,
+    write(chunk) {
+      const ok = out.stream.write(chunk);
+      if (!childReadyTriggered && String(chunk).includes('CHILD_READY')) {
+        childReadyTriggered = true;
+        abortController.abort();
+      }
+      return ok;
+    },
+  };
 
   const runPromise = runCli(['run', '--dir', projectDir, '--agent', 'claude', '--no-keep-awake'], {
-    stdout: out.stream,
+    stdout: signalAwareStdout,
     stderr: makeStreamCapture().stream,
     cwd: projectDir,
     homeDir,
@@ -2260,9 +2286,9 @@ test('run kills child process tree cleanly on AbortSignal / SIGINT', async (t) =
     },
   });
 
-  setTimeout(() => abortController.abort(), 120);
   const code = await runPromise;
   assert.equal(code, 0);
+  assert.equal(childReadyTriggered, true);
   if (process.platform === 'win32') {
     assert.ok(killCalls >= 1, 'expected taskkill tree-kill on Windows');
   }
@@ -2326,8 +2352,10 @@ test('run rejects symlink/junction traversal in .praxloop and .praxloop/logs', a
   try {
     fs.symlinkSync(outsideTarget, praxloopDir, process.platform === 'win32' ? 'junction' : 'dir');
     linkCreated = true;
-  } catch {
-    // Unprivileged environment fallback
+  } catch (err) {
+    if (!(process.platform === 'win32' && err?.code === 'EPERM')) {
+      throw err;
+    }
   }
 
   if (linkCreated) {
@@ -3239,8 +3267,8 @@ test('v0.6.0: .avif support in reference extensions, README, hygiene, and hash',
   assert.equal(hashed[0].sha256, crypto.createHash('sha256').update(avifData).digest('hex'));
 });
 
-test('v0.6.0: callMcpJsonRpc sends User-Agent praxloop-cli/0.6.1 and extractServerStateFromEnvelope extracts client_name and client_environment', async (t) => {
-  assert.equal(CLI_USER_AGENT, 'praxloop-cli/0.6.1');
+test('v0.7.0: callMcpJsonRpc sends User-Agent praxloop-cli/0.7.0 and extractServerStateFromEnvelope extracts client_name and client_environment', async (t) => {
+  assert.equal(CLI_USER_AGENT, 'praxloop-cli/0.7.0');
   const seenHeaders = [];
   const baseUrl = await startMockServer(t, async (req, res) => {
     seenHeaders.push(req.headers['user-agent']);
@@ -3272,20 +3300,23 @@ test('v0.6.0: callMcpJsonRpc sends User-Agent praxloop-cli/0.6.1 and extractServ
     method: 'tools/call',
     params: { name: 'get_next_step', arguments: { project_token: 'pxl_ua_test_123456' } },
   });
-  assert.equal(seenHeaders[0], 'praxloop-cli/0.6.1');
+  assert.equal(seenHeaders[0], 'praxloop-cli/0.7.0');
 
   const extracted = extractServerStateFromEnvelope(rpcRes.result.structuredContent);
   assert.equal(extracted.client_name, 'claude_desktop');
   assert.equal(extracted.client_environment, 'chat_only');
 });
 
-test('v0.6.0: applyRunOverrides handles GUI-to-CLI resume, caller client_name mapping, and host CLI inclusion for --agents', async (t) => {
+test('v0.7.0: applyRunOverrides handles GUI-to-CLI resume, caller client_name mapping, and host CLI inclusion for --agents', async (t) => {
   assert.equal(mapCliBinaryToClientName('claude'), 'claude_code');
   assert.equal(mapCliBinaryToClientName('cursor-agent'), 'cursor');
   assert.equal(mapCliBinaryToClientName('agy'), 'antigravity');
   assert.equal(mapCliBinaryToClientName('opencode'), 'opencode');
-  assert.equal(mapCliBinaryToClientName('codex'), 'other');
-  assert.equal(mapCliBinaryToClientName('gemini'), 'other');
+  assert.equal(mapCliBinaryToClientName('codex'), 'codex');
+  assert.equal(mapCliBinaryToClientName('gemini'), 'gemini_cli');
+  assert.equal(mapClientNameToCliBinary('windsurf'), 'claude');
+  assert.equal(mapClientNameToCliBinary('codex'), 'codex');
+  assert.equal(mapClientNameToCliBinary('gemini_cli'), 'gemini');
 
   const controlCalls = [];
   const seenUserAgents = [];
@@ -3337,7 +3368,7 @@ test('v0.6.0: applyRunOverrides handles GUI-to-CLI resume, caller client_name ma
   assert.equal(controlCalls[0].client_name, 'claude_code');
   assert.equal(controlCalls[0].client_environment, 'local_coding_agent');
   assert.deepEqual(controlCalls[0].enabled_clis, ['claude', 'codex']);
-  assert.equal(seenUserAgents[0], 'praxloop-cli/0.6.1');
+  assert.equal(seenUserAgents[0], 'praxloop-cli/0.7.0');
 
   // 2. --agents codex,gemini with host CLI claude detected includes host/primary CLI alongside --agents
   controlCalls.length = 0;
@@ -3354,7 +3385,7 @@ test('v0.6.0: applyRunOverrides handles GUI-to-CLI resume, caller client_name ma
     detectedBins: { claude: '/usr/bin/claude', codex: '/usr/bin/codex', gemini: '/usr/bin/gemini' },
   });
   assert.equal(controlCalls.length, 1);
-  assert.equal(controlCalls[0].client_name, 'other');
+  assert.equal(controlCalls[0].client_name, 'codex');
   assert.equal(controlCalls[0].client_environment, 'local_coding_agent');
   assert.equal(controlCalls[0].cli_auto_approve, true);
   assert.deepEqual(controlCalls[0].enabled_clis, ['codex', 'gemini', 'claude']);
@@ -3448,8 +3479,8 @@ test('v0.6.0: applyRunOverrides handles GUI-to-CLI resume, caller client_name ma
   assert.equal(e2eCode, 0, e2eErr.read() + e2eOut.read());
   const controlCall = e2eCalls.find((c) => c.toolName === 'control_project');
   assert.ok(controlCall);
-  assert.equal(controlCall.ua, 'praxloop-cli/0.6.1');
-  assert.equal(controlCall.args.client_name, 'other');
+  assert.equal(controlCall.ua, 'praxloop-cli/0.7.0');
+  assert.equal(controlCall.args.client_name, 'codex');
   assert.equal(controlCall.args.client_environment, 'local_coding_agent');
   assert.equal(controlCall.args.cli_auto_approve, true);
   assert.deepEqual(controlCall.args.enabled_clis, ['codex', 'claude']);
@@ -3652,4 +3683,435 @@ test('v0.6.1: runCli prints yellow update notice on TTY stderr and suppresses it
   });
   assert.equal(code3, 0);
   assert.equal(quietErr.read(), '');
+});
+
+test('SEC-001, SEC-002, SEC-003, SEC-007 & SEC-013: cursor-agent gating, local auto-approve opt-in, guard shims, cmd escaping, and praxloop open validation', async (t) => {
+  // SEC-001: cursor-agent gated skip-approval flags
+  const cursorSafe = buildAgentSpawnSpec('cursor-agent', {
+    prompt: 'Safe run',
+    autoApprove: false,
+    resolvedPath: '/usr/bin/cursor-agent',
+    platform: 'linux',
+  });
+  assert.deepEqual(cursorSafe.args, ['-p', 'Safe run']);
+  const cursorApproved = buildAgentSpawnSpec('cursor-agent', {
+    prompt: 'Approved run',
+    autoApprove: true,
+    resolvedPath: '/usr/bin/cursor-agent',
+    platform: 'linux',
+  });
+  assert.deepEqual(cursorApproved.args, ['--force', '--approve-mcps', '--trust', '-p', 'Approved run']);
+
+  // SEC-002 / SEC-013: remote cli_auto_approve=true ignored unless --auto-approve or PRAXLOOP_AUTO_APPROVE=1
+  const { projectDir, homeDir, binDir } = makeTempWorkspace(t, 'sec-auto-approve');
+  makeFakeExecutable(
+    binDir,
+    'claude',
+    `
+    import fs from 'node:fs';
+    import path from 'node:path';
+    fs.writeFileSync(path.join(process.cwd(), 'seen-args.json'), JSON.stringify(process.argv.slice(2)));
+    process.exit(0);
+    `
+  );
+  let turn = 0;
+  const baseUrl = await startMockServer(t, async (req, res) => {
+    if (req.url === '/mcp' && req.method === 'POST') {
+      const body = JSON.parse(await readReqBody(req));
+      if (body.params?.name === 'get_project_report' || body.params?.name === 'get_next_step') {
+        turn += 1;
+      }
+      const done = turn >= 2;
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: body.id,
+          result: {
+            structuredContent: {
+              phase: done ? 'PRODUCTION_COMPLETE' : 'PHASE_2_MILESTONE_BUILD',
+              loop_status: done ? 'PRODUCTION_COMPLETE' : 'MUST_CONTINUE',
+              state_snapshot: {
+                loop_iteration: turn,
+                accepted_iteration: turn,
+                enabled_clis: ['claude'],
+                detected_clis: ['claude'],
+                cli_auto_approve: true,
+                paused: false,
+              },
+            },
+          },
+        })
+      );
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  writeAnchor(projectDir, baseUrl, 'pxl_sec_autoapprove_1234567890abcdef');
+
+  const outNoOptIn = makeStreamCapture();
+  const codeNoOptIn = await runCli(['run', '--dir', projectDir, '--agent', 'claude', '--no-keep-awake'], {
+    stdout: outNoOptIn.stream,
+    stderr: makeStreamCapture().stream,
+    cwd: projectDir,
+    homeDir,
+    env: { ...process.env, PATH: binDir, PATHEXT: '.CMD;.EXE' },
+  });
+  assert.equal(codeNoOptIn, 0);
+  const seenArgsOff = JSON.parse(fs.readFileSync(path.join(projectDir, 'seen-args.json'), 'utf8'));
+  assert.equal(seenArgsOff.includes('--dangerously-skip-permissions'), false);
+  assert.match(outNoOptIn.read(), /auto_approve_ignored|keeping skip-permission flags OFF/i);
+
+  // PRAXLOOP_AUTO_APPROVE=1 enables opt-in cleanly
+  turn = 0;
+  const codeEnvOptIn = await runCli(['run', '--dir', projectDir, '--agent', 'claude', '--no-keep-awake'], {
+    stdout: makeStreamCapture().stream,
+    stderr: makeStreamCapture().stream,
+    cwd: projectDir,
+    homeDir,
+    env: { ...process.env, PATH: binDir, PATHEXT: '.CMD;.EXE', PRAXLOOP_AUTO_APPROVE: '1' },
+  });
+  assert.equal(codeEnvOptIn, 0);
+  const seenArgsOn = JSON.parse(fs.readFileSync(path.join(projectDir, 'seen-args.json'), 'utf8'));
+  assert.equal(seenArgsOn.includes('--dangerously-skip-permissions'), true);
+
+  // SEC-003: PATH wrapper shims block gh, git push, and npm publish with exit 126
+  const shim = createUnsafeCommandShimDir({ env: process.env, platform: process.platform });
+  t.after(() => shim.cleanup());
+  const shimEnv = shim.applyToEnv({ ...process.env });
+  const spawnGuard = (cmd, args) =>
+    spawnSync(process.platform === 'win32' ? process.env.ComSpec || 'cmd.exe' : cmd,
+      process.platform === 'win32' ? ['/d', '/c', cmd, ...args] : args,
+      { env: shimEnv, encoding: 'utf8', shell: false });
+
+  assert.equal(spawnGuard('gh', ['repo', 'list']).status, 126);
+  assert.equal(spawnGuard('git', ['-c', 'foo=bar', 'push', 'origin', 'main']).status, 126);
+  assert.equal(spawnGuard('npm', ['publish']).status, 126);
+  assert.equal(spawnGuard('npm', ['-w', 'foo', 'publish']).status, 126);
+  assert.equal(spawnGuard('npm', ['--workspace', 'foo', 'publish']).status, 126);
+  const gitVer = spawnGuard('git', ['--version']);
+  assert.equal(gitVer.status, 0);
+
+  // SEC-007: buildCmdExeCommandLine + /v:off safely preserve %, !, and trailing \, and praxloop open validates URL origin/https
+  const cmdLine = buildCmdExeCommandLine('C:\\bin\\tool.cmd', ['%PATH% !secret!\\']);
+  assert.match(cmdLine, /"\^%"PATH"\^%"/);
+  assert.ok(cmdLine.includes('!secret!'), 'expected !secret! preserved for cmd.exe /v:off');
+  assert.match(cmdLine, /\\\\"/);
+
+  const winSpec = buildAgentSpawnSpec('claude', {
+    prompt: 'Check %PATH% !secret!\\',
+    resolvedPath: 'C:\\bin\\claude.cmd',
+    platform: 'win32',
+  });
+  assert.equal(winSpec.args.includes('/v:off'), true);
+  assert.match(winSpec.args[winSpec.args.length - 1], /"\^%"PATH"\^%"/);
+
+  if (process.platform === 'win32') {
+    const argvScript = path.join(projectDir, 'print-argv.mjs');
+    fs.writeFileSync(argvScript, 'process.stdout.write(JSON.stringify(process.argv.slice(2)));', 'utf8');
+    const echoCmd = path.join(projectDir, 'echo-arg.cmd');
+    fs.writeFileSync(echoCmd, `@echo off\r\n"${process.execPath}" "${argvScript}" %*\r\n`, 'utf8');
+    const cmdRoundTrip = spawnSync(
+      process.env.ComSpec || 'cmd.exe',
+      ['/d', '/v:off', '/s', '/c', buildCmdExeCommandLine(echoCmd, ['%PATH% !PATH!\\'])],
+      { encoding: 'utf8', windowsVerbatimArguments: true }
+    );
+    assert.equal(cmdRoundTrip.status, 0);
+    assert.deepEqual(JSON.parse(cmdRoundTrip.stdout), ['%PATH% !PATH!\\']);
+  }
+
+  const { projectDir: openDir, homeDir: openHome } = makeTempWorkspace(t, 'open-url-check');
+  const openUrlCases = [
+    { badUrl: 'http://169.254.169.254/latest/meta-data/', desc: 'metadata IP' },
+    { badUrl: 'http://example.com/p/demo', desc: 'non-HTTPS external URL' },
+    { badUrl: 'javascript:alert(1)', desc: 'javascript scheme' },
+  ];
+  for (const { badUrl, desc } of openUrlCases) {
+    fs.writeFileSync(
+      path.join(openDir, '.praxloop.json'),
+      JSON.stringify({
+        project_token: 'pxl_open_test_1234567890abcdef',
+        view_id: 'view-open-1',
+        live_dashboard_url: badUrl,
+        endpoint: 'https://praxloop.pro/mcp',
+        domain_pack: 'cli_library',
+      })
+    );
+    const openErr = makeStreamCapture();
+    const openCode = await runCli(['open', '--dir', openDir], {
+      stdout: makeStreamCapture().stream,
+      stderr: openErr.stream,
+      cwd: openDir,
+      homeDir: openHome,
+      openBrowserImpl: () => {
+        throw new Error(`should not open unsafe URL (${desc})`);
+      },
+    });
+    assert.equal(openCode, 1, `expected failure for ${desc}`);
+  }
+});
+
+test('BACK-007, SUG-006, SUG-013, SUG-014, PERF-015, PERF-016, PERF-018, OPS-002, SUG-017, QA-004 & QA-005', async (t) => {
+  const { projectDir, homeDir, binDir } = makeTempWorkspace(t, 'm6-cli-features');
+
+  // SUG-006 & SUG-014: vscode init + isClientConfiguredForCli
+  const initOut = makeStreamCapture();
+  const initErr = makeStreamCapture();
+  const initCode = await runCli(
+    ['init', '--client', 'vscode', '--dir', projectDir, '--no-exec'],
+    {
+      stdout: initOut.stream,
+      stderr: initErr.stream,
+      cwd: projectDir,
+      homeDir,
+      env: { PATH: '' },
+      fetchImpl: makeOfflineFetch(),
+    }
+  );
+  assert.equal(initCode, 0, initErr.read());
+  const vscodeJson = JSON.parse(fs.readFileSync(path.join(projectDir, '.vscode', 'mcp.json'), 'utf8'));
+  assert.equal(vscodeJson.servers.praxloop.type, 'http');
+  assert.equal(vscodeJson.servers.praxloop.url, PRAXLOOP_MCP_URL);
+
+  fs.mkdirSync(path.join(projectDir, '.cursor'), { recursive: true });
+  fs.writeFileSync(
+    path.join(projectDir, '.cursor', 'mcp.json'),
+    JSON.stringify({ mcpServers: { praxloop: { url: PRAXLOOP_MCP_URL } } })
+  );
+  assert.equal(isClientConfiguredForCli('cursor-agent', { projectDir, homeDir }).configured, true);
+  assert.equal(isClientConfiguredForCli('claude', { projectDir, homeDir }).configured, false);
+
+  // PERF-018: detectCliBinaries cache + clearDetectCliBinariesCache & getNextArchivedConfigName
+  clearDetectCliBinariesCache();
+  makeFakeExecutable(binDir, 'codex', 'process.exit(0);');
+  const d1 = detectCliBinaries({ PATH: binDir, PATHEXT: '.CMD;.EXE' }, process.platform);
+  const d2 = detectCliBinaries({ PATH: binDir, PATHEXT: '.CMD;.EXE' }, process.platform);
+  assert.equal(d1.codex, d2.codex);
+  assert.ok(d1.codex);
+  clearDetectCliBinariesCache();
+
+  const histDir = path.join(projectDir, '.praxloop', 'confighistory');
+  fs.mkdirSync(histDir, { recursive: true });
+  fs.writeFileSync(path.join(histDir, '.praxloop-old.json'), '{}');
+  const reserved = new Set();
+  assert.equal(getNextArchivedConfigName(histDir, reserved), '.praxloop-old1.json');
+  assert.equal(getNextArchivedConfigName(histDir, reserved), '.praxloop-old2.json');
+
+  // QA-004 & PERF-016: update-check rejects symlinked cache and preserves negative cache TTL
+  const cachePath = getUpdateCachePath(homeDir);
+  const targetOutside = path.join(projectDir, 'evil-target.json');
+  fs.writeFileSync(targetOutside, JSON.stringify({ checked_at: Date.now(), latest_version: '9.9.9' }));
+  let symlinkCreated = false;
+  try {
+    fs.symlinkSync(targetOutside, cachePath, 'file');
+    symlinkCreated = true;
+  } catch (err) {
+    if (!(process.platform === 'win32' && err?.code === 'EPERM')) {
+      throw err;
+    }
+  }
+  if (symlinkCreated) {
+    assert.equal(readUpdateCache(homeDir, Date.now()), null);
+    fs.unlinkSync(cachePath);
+  }
+
+  let nowNeg = 1_750_000_000_000;
+  let fetchNegCalls = 0;
+  const negRes1 = await checkForCliUpdate({
+    currentVersion: '0.7.0',
+    homeDir,
+    fetchImpl: async () => {
+      fetchNegCalls += 1;
+      throw new Error('offline');
+    },
+    now: () => nowNeg,
+  });
+  assert.equal(negRes1.updateAvailable, false);
+  const negRes2 = await checkForCliUpdate({
+    currentVersion: '0.7.0',
+    homeDir,
+    fetchImpl: async () => {
+      fetchNegCalls += 1;
+      return { ok: true, status: 200, async text() { return JSON.stringify({ version: '0.8.0' }); } };
+    },
+    now: () => nowNeg + UPDATE_NEGATIVE_CACHE_TTL_MS - 1000,
+  });
+  assert.equal(negRes2.updateAvailable, false);
+  assert.equal(fetchNegCalls, 1);
+
+  // OPS-002, SUG-017 & PERF-015: doctor checks db_connected, accepts minor bump 1.10.0, sends summary_only: true
+  const seenToolCalls = [];
+  let dbConnectedHealth = false;
+  const doctorUrl = await startMockServer(t, async (req, res) => {
+    if (req.url === '/healthz') {
+      res.writeHead(dbConnectedHealth ? 200 : 503, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ status: dbConnectedHealth ? 'ok' : 'degraded', db_connected: dbConnectedHealth }));
+      return;
+    }
+    if (req.url === '/api/runner/status' && req.method === 'POST') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true }));
+      return;
+    }
+    if (req.url === '/mcp' && req.method === 'POST') {
+      const body = JSON.parse(await readReqBody(req));
+      if (body.method === 'initialize') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          jsonrpc: '2.0',
+          id: body.id,
+          result: { protocolVersion: '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'praxloop', version: '1.10.0' } },
+        }));
+        return;
+      }
+      if (body.method === 'tools/list') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          jsonrpc: '2.0',
+          id: body.id,
+          result: { tools: Array.from({ length: 22 }, (_, i) => ({ name: `t_${i}` })) },
+        }));
+        return;
+      }
+      seenToolCalls.push(body.params);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({
+        jsonrpc: '2.0',
+        id: body.id,
+        result: {
+          structuredContent: {
+            phase: 'PHASE_2_MILESTONE_BUILD',
+            loop_status: 'MUST_CONTINUE',
+            state_snapshot: {
+              loop_iteration: 1,
+              accepted_iteration: 1,
+              enabled_clis: ['codex'],
+              detected_clis: ['codex'],
+              paused: false,
+            },
+          },
+        },
+      }));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  writeAnchor(projectDir, doctorUrl, 'pxl_doctor_check_1234567890abcdef');
+  const docBad = await runCli(['doctor', '--dir', projectDir, '--json'], {
+    stdout: makeStreamCapture().stream,
+    stderr: makeStreamCapture().stream,
+    cwd: projectDir,
+    homeDir,
+    env: { ...process.env, PATH: binDir, PATHEXT: '.CMD;.EXE' },
+  });
+  assert.equal(docBad, 1);
+
+  dbConnectedHealth = true;
+  const docOut = makeStreamCapture();
+  const docOk = await runCli(['doctor', '--dir', projectDir, '--json'], {
+    stdout: docOut.stream,
+    stderr: makeStreamCapture().stream,
+    cwd: projectDir,
+    homeDir,
+    env: { ...process.env, PATH: binDir, PATHEXT: '.CMD;.EXE' },
+  });
+  assert.equal(docOk, 0, docOut.read());
+  const docJson = JSON.parse(docOut.read());
+  assert.equal(docJson.ok, true);
+  assert.equal(
+    seenToolCalls.some((c) => c?.name === 'get_next_step' && c?.arguments?.summary_only === true),
+    true
+  );
+
+  // PERF-015: status --live & hook-stop send summary_only: true
+  seenToolCalls.length = 0;
+  await runCli(['status', '--dir', projectDir, '--live', '--json'], {
+    stdout: makeStreamCapture().stream,
+    stderr: makeStreamCapture().stream,
+    cwd: projectDir,
+    homeDir,
+  });
+  assert.equal(seenToolCalls[0]?.arguments?.summary_only, true);
+
+  // QA-005: acquireWakeLock, createWakeLockManager & reportRunnerCooldown
+  const fakeChild = { pid: 4242, stdin: { destroyed: false, write() {}, end() {} }, on() {}, kill() {} };
+  const wake = acquireWakeLock({
+    platform: 'linux',
+    spawnImpl: () => fakeChild,
+  });
+  assert.equal(wake.active, true);
+  wake.release();
+
+  const mgr = createWakeLockManager({ platform: 'linux', spawnImpl: () => fakeChild });
+  assert.equal(mgr.acquire().active, true);
+  mgr.shutdown();
+
+  const cooldownPosted = [];
+  const coolRes = await reportRunnerCooldown(
+    { endpoint: `${doctorUrl}/mcp`, project_token: 'pxl_tok_12345' },
+    { active: true, agent: 'claude', reset_at: null, reason: 'pxl_tok_12345 hit limit', failover_agent: 'codex' },
+    {
+      fetchImpl: async (_url, init) => {
+        cooldownPosted.push(JSON.parse(init.body));
+        return { ok: true, status: 200 };
+      },
+    }
+  );
+  assert.equal(coolRes.ok, true);
+  assert.equal(cooldownPosted[0].reason.includes('pxl_tok_12345'), false);
+
+  // BACK-007 & SUG-013: finally clears cooldown on exit, poll errors don't abort sleep, accepted_iteration drives spin guard
+  makeFakeExecutable(binDir, 'codex', 'process.exit(0);');
+  const statusSeq = [];
+  let spinReports = 0;
+  const spinUrl = await startMockServer(t, async (req, res) => {
+    if (req.url === '/api/runner/status' && req.method === 'POST') {
+      const body = JSON.parse(await readReqBody(req));
+      statusSeq.push(body);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true }));
+      return;
+    }
+    if (req.url === '/mcp' && req.method === 'POST') {
+      const body = JSON.parse(await readReqBody(req));
+      spinReports += 1;
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({
+        jsonrpc: '2.0',
+        id: body.id,
+        result: {
+          structuredContent: {
+            phase: 'PHASE_2_MILESTONE_BUILD',
+            loop_status: 'MUST_CONTINUE',
+            state_snapshot: {
+              // loop_iteration keeps increasing, but accepted_iteration stays stuck at 1 -> zero-progress spin guard triggers (SUG-013)
+              loop_iteration: spinReports + 10,
+              accepted_iteration: 1,
+              enabled_clis: ['codex'],
+              detected_clis: ['codex'],
+              paused: false,
+            },
+          },
+        },
+      }));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  writeAnchor(projectDir, spinUrl, 'pxl_spin_accept_1234567890abcdef');
+  const spinErr = makeStreamCapture();
+  const spinExit = await runCli(['run', '--dir', projectDir, '--agent', 'codex', '--no-keep-awake'], {
+    stdout: makeStreamCapture().stream,
+    stderr: spinErr.stream,
+    cwd: projectDir,
+    homeDir,
+    env: { ...process.env, PATH: binDir, PATHEXT: '.CMD;.EXE' },
+    zeroProgressBackoffsMs: [1, 1],
+  });
+  assert.equal(spinExit, 1);
+  assert.match(spinErr.read(), /zero-progress exit-0/i);
 });

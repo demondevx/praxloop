@@ -53,8 +53,8 @@ If you later switch to a local coding editor like Claude Code, Cursor, or Antigr
 
 ---
 
-## Notes on Setup, Multi-CLI, and CLI Resume (v1.8.0)
+## Notes on Setup, Multi-CLI, and CLI Resume (v1.9.0)
 
 - **1-by-1 setup:** New projects walk through optional setup questions one at a time (`Deny`, `Allow`, `Always allow`, `Always deny`). When local file access is available, `Always allow` / `Always deny` choices save to `~/.praxloop-prefs.json` (zero remote preference storage), and local skills reside under `~/.claude/skills`.
-- **GUI-only behavior & GUI-to-CLI resume:** While running inside `claude_desktop`, multi-CLI child spawning and cross-CLI plan review are skipped silently and `cli_auto_approve` cannot be enabled directly from the GUI. To resume a `claude_desktop`-created project in terminal multi-CLI mode later, run `npx praxloop run --agents codex,claude --auto-approve` in the workspace (CLI `0.6.0` identifies itself as a local coding CLI and transitions `client_name` / `client_environment` cleanly).
+- **GUI-only behavior & GUI-to-CLI resume:** While running inside `claude_desktop`, multi-CLI child spawning and cross-CLI plan review are skipped silently and `cli_auto_approve` cannot be enabled directly from the GUI. To resume a `claude_desktop`-created project in terminal multi-CLI mode later, run `npx praxloop run --agents codex,claude --auto-approve` in the workspace (CLI `0.7.0` identifies itself as a local coding CLI and transitions `client_name` / `client_environment` cleanly).
 - **Mid-loop control & `v2` checks:** Pass optional `instructions`, `skip`, `rules`, or `routing` arguments to `praxloop_resume` (mapped to `control_project`). In `chat_only` mode on `v2` projects, `submit_live_verification` also validates per-requirement `req_checks` alongside `chat_verification`. Manage projects anytime from Owner Controls on `/p/:viewId`.

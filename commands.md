@@ -1,6 +1,6 @@
 # Commands Reference
 
-All terminal commands, child CLI prefixes, MCP slash commands, setup replies, and plain-English prompts for Praxloop (`v1.8.0`, CLI `0.6.1`).
+All terminal commands, child CLI prefixes, MCP slash commands, setup replies, and plain-English prompts for Praxloop (`v1.9.0`, CLI `0.7.0`).
 
 For client setup files and config snippets (Cursor, VS Code, Antigravity, OpenCode, Windsurf, Codex, Gemini CLI, Claude Desktop, ChatGPT), see the [Quickstart in README.md](README.md#quickstart) or [praxloop.pro/docs](https://praxloop.pro/docs). For full tool schemas, see [docs/tools.md](docs/tools.md).
 
@@ -8,7 +8,7 @@ For client setup files and config snippets (Cursor, VS Code, Antigravity, OpenCo
 
 ## 1. Terminal Commands
 
-### Praxloop CLI (`npx praxloop`, `0.6.1`)
+### Praxloop CLI (`npx praxloop`, `0.7.0`)
 
 Requires Node.js 22 or newer (zero dependencies). See [cli/README.md](cli/README.md) for all flags (`--agent`, `--agents`, `--auto-approve`, `--visual-review`, `--infinite-loop`, `--checkpoints`, `--retry-minutes`, `--keep-awake`, `--no-keep-awake`, `--no-wait-on-limit`, `--max-failures`, `--dry-run`, `--plain`, `--live`, `--client`, `--dir`, `--global`, `--hook`, `--global-hook`, `--clean-config`, `--archive-active`, `--yes`, `--no-exec`, `--no-open`, `--once`, `--poll`, `--interval`, `--json`).
 
@@ -26,8 +26,8 @@ npx praxloop run --dry-run --json
 # Detect installed clients, back up existing configs (.bak), clean stray configs, create .praxloop/references/, verify POST /mcp (22 tools), and add Praxloop
 npx praxloop init
 
-# Target specific clients (claude-code, claude-desktop, cursor, antigravity, codex, gemini, opencode, windsurf) without prompts
-npx praxloop init --client claude-code,cursor,opencode,windsurf --hook --yes
+# Target specific clients (claude-code, claude-desktop, cursor, vscode, antigravity, codex, gemini, opencode, windsurf) without prompts
+npx praxloop init --client claude-code,cursor,vscode,opencode,windsurf --hook --yes
 
 # Install global Claude Code Stop hook (~/.claude/hooks/praxloop-stop.mjs)
 npx praxloop init --client claude-code --global-hook --yes
@@ -141,7 +141,7 @@ All flags go **before** any trailing `-p` flag so no CLI reads a flag as prompt 
 | CLI | Label | Base Prefix | Model Flag | Opt-In `cli_auto_approve` (`coding` only) | Read-Only / Review Mode |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `claude` | Claude Code CLI | `claude -p` | `--model <name>` | `--dangerously-skip-permissions` | Auto-approve off |
-| `codex` | OpenAI Codex CLI | `codex exec` | `--model <name>` | `--full-auto` | `--sandbox read-only` (except live visual review); auto-approve off |
+| `codex` | OpenAI Codex CLI | `codex exec --sandbox workspace-write` | `--model <name>` | `--full-auto --sandbox workspace-write` | `--sandbox read-only` (except live visual review); auto-approve off |
 | `cursor-agent` | Cursor Agent CLI | `cursor-agent -p` | `--model <name>` | `--force --approve-mcps --trust` | Auto-approve off |
 | `agy` | Antigravity CLI | `agy -p` | *(none)* | `--dangerously-skip-permissions` | Auto-approve off |
 | `gemini` | Gemini CLI | `gemini -p` | `--model <name>` | `--yolo` | Auto-approve off |

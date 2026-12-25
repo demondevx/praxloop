@@ -163,7 +163,7 @@ export async function runStopHook({
           method: 'tools/call',
           params: {
             name: 'get_next_step',
-            arguments: { project_token: projectToken },
+            arguments: { project_token: projectToken, summary_only: true },
           },
         },
         { fetchImpl, timeoutMs }
@@ -406,7 +406,7 @@ async function main() {
         method: 'tools/call',
         params: {
           name: 'get_next_step',
-          arguments: { project_token: token },
+          arguments: { project_token: token, summary_only: true },
         },
       }),
       redirect: 'error',

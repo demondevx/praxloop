@@ -29,6 +29,7 @@ export const SUPPORTED_CLIENT_TARGETS = [
   'claude-code',
   'claude-desktop',
   'cursor',
+  'vscode',
   'antigravity',
   'codex',
   'gemini',
@@ -260,10 +261,17 @@ export function isUnrelatedPraxloopVariantName(name) {
 }
 
 export function getNextArchivedConfigName(historyDir, reserved = new Set()) {
+  let existingNames = new Set();
+  try {
+    existingNames = new Set(fs.readdirSync(historyDir));
+  } catch (err) {
+    if (!err || err.code !== 'ENOENT') {
+      throw err;
+    }
+  }
   for (let idx = 0; idx < 10_000; idx++) {
     const candidate = idx === 0 ? '.praxloop-old.json' : `.praxloop-old${idx}.json`;
-    if (reserved.has(candidate)) continue;
-    if (fs.existsSync(path.join(historyDir, candidate))) continue;
+    if (reserved.has(candidate) || existingNames.has(candidate)) continue;
     reserved.add(candidate);
     return candidate;
   }
@@ -641,6 +649,18 @@ export function getClientConfigTarget(
           url: PRAXLOOP_MCP_URL,
         },
       };
+    case 'vscode':
+      return {
+        id: 'vscode',
+        label: 'VS Code',
+        kind: 'json',
+        rootKey: 'servers',
+        configPath: path.join(projectDir, '.vscode', 'mcp.json'),
+        entry: {
+          type: 'http',
+          url: PRAXLOOP_MCP_URL,
+        },
+      };
     case 'antigravity':
       return {
         id: 'antigravity',
@@ -734,11 +754,32 @@ export function findExecutableOnPath(binaryName, env = process.env, platform = p
   return null;
 }
 
+const cliBinariesCache = new Map();
+const MAX_CLI_BINARIES_CACHE = 16;
+
+export function clearDetectCliBinariesCache() {
+  cliBinariesCache.clear();
+}
+
 export function detectCliBinaries(env = process.env, platform = process.platform) {
+  const pathVal = env?.PATH || env?.Path || '';
+  const pathextVal = platform === 'win32' ? env?.PATHEXT || '' : '';
+  const cacheKey = `${platform}\0${pathVal}\0${pathextVal}`;
+  const cached = cliBinariesCache.get(cacheKey);
+  if (cached) {
+    return { ...cached };
+  }
   const out = {};
   for (const bin of SUPPORTED_CLI_BINARIES) {
     out[bin] = findExecutableOnPath(bin, env, platform);
   }
+  if (cliBinariesCache.size >= MAX_CLI_BINARIES_CACHE) {
+    const oldestKey = cliBinariesCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      cliBinariesCache.delete(oldestKey);
+    }
+  }
+  cliBinariesCache.set(cacheKey, { ...out });
   return out;
 }
 
@@ -765,6 +806,19 @@ export function detectInstalledClientTargets({
   ) {
     detected.add('cursor');
   }
+  const vscodeUserDir =
+    platform === 'win32'
+      ? path.join(env.APPDATA || path.join(homeDir, 'AppData', 'Roaming'), 'Code', 'User')
+      : platform === 'darwin'
+        ? path.join(homeDir, 'Library', 'Application Support', 'Code', 'User')
+        : path.join(homeDir, '.config', 'Code', 'User');
+  if (
+    fs.existsSync(path.join(projectDir, '.vscode')) ||
+    fs.existsSync(path.join(homeDir, '.vscode')) ||
+    fs.existsSync(vscodeUserDir)
+  ) {
+    detected.add('vscode');
+  }
   if (bins.agy || fs.existsSync(path.join(homeDir, '.gemini', 'antigravity'))) {
     detected.add('antigravity');
   }
@@ -781,6 +835,89 @@ export function detectInstalledClientTargets({
   }
 
   return SUPPORTED_CLIENT_TARGETS.filter((id) => detected.has(id));
+}
+
+function mapCliBinaryToClientTargetId(cli) {
+  switch (cli) {
+    case 'claude':
+      return 'claude-code';
+    case 'cursor-agent':
+      return 'cursor';
+    case 'agy':
+      return 'antigravity';
+    case 'codex':
+      return 'codex';
+    case 'gemini':
+      return 'gemini';
+    case 'opencode':
+      return 'opencode';
+    default:
+      return null;
+  }
+}
+
+export function isClientConfiguredForCli(
+  cli,
+  { projectDir, homeDir = os.homedir(), platform = process.platform, env = process.env, globalCursor = false } = {}
+) {
+  const targetId = mapCliBinaryToClientTargetId(cli);
+  if (!targetId) {
+    return { configured: false, clientId: null, configPath: null };
+  }
+
+  if (targetId === 'claude-code') {
+    const candidates = [
+      path.join(projectDir, '.mcp.json'),
+      path.join(homeDir, '.claude.json'),
+    ];
+    for (const cfgPath of candidates) {
+      try {
+        if (!fs.existsSync(cfgPath)) continue;
+        const parsed = safeJsonParse(fs.readFileSync(cfgPath, 'utf8'));
+        if (parsed?.mcpServers?.praxloop) {
+          return { configured: true, clientId: targetId, configPath: cfgPath };
+        }
+        if (parsed?.projects && typeof parsed.projects === 'object') {
+          for (const projEntry of Object.values(parsed.projects)) {
+            if (projEntry && typeof projEntry === 'object' && projEntry.mcpServers?.praxloop) {
+              return { configured: true, clientId: targetId, configPath: cfgPath };
+            }
+          }
+        }
+      } catch {
+        // Ignore unreadable/malformed config
+      }
+    }
+    return { configured: false, clientId: targetId, configPath: path.join(homeDir, '.claude.json') };
+  }
+
+  const target = getClientConfigTarget(targetId, { projectDir, homeDir, platform, env, globalCursor });
+  const pathsToCheck = [target.configPath];
+  if (targetId === 'cursor' && !globalCursor) {
+    pathsToCheck.push(path.join(homeDir, '.cursor', 'mcp.json'));
+  }
+
+  for (const cfgPath of pathsToCheck) {
+    try {
+      if (!fs.existsSync(cfgPath)) continue;
+      const raw = fs.readFileSync(cfgPath, 'utf8');
+      if (target.kind === 'toml') {
+        if (/^\s*\[mcp_servers\.praxloop\]\s*$/m.test(raw)) {
+          return { configured: true, clientId: targetId, configPath: cfgPath };
+        }
+      } else {
+        const parsed = safeJsonParse(raw);
+        const rootKey = target.rootKey || 'mcpServers';
+        if (parsed && typeof parsed === 'object' && parsed[rootKey]?.praxloop) {
+          return { configured: true, clientId: targetId, configPath: cfgPath };
+        }
+      }
+    } catch {
+      // Ignore unreadable/malformed config
+    }
+  }
+
+  return { configured: false, clientId: targetId, configPath: target.configPath };
 }
 
 export function applyClientConfigTarget(target) {
@@ -832,9 +969,9 @@ export function parseSseJsonRpcResponse(text, expectedId) {
 export const CLI_VERSION = (() => {
   try {
     const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-    return typeof pkg?.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '0.6.1';
+    return typeof pkg?.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '0.7.0';
   } catch {
-    return '0.6.1';
+    return '0.7.0';
   }
 })();
 export const CLI_USER_AGENT = `praxloop-cli/${CLI_VERSION}`;

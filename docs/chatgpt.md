@@ -46,8 +46,8 @@ Save your `project_token` (`pxl_...`) and progress link (`https://praxloop.pro/p
 
 ---
 
-## Notes on Setup, Multi-CLI, and Codex (v1.8.0)
+## Notes on Setup, Multi-CLI, and Codex (v1.9.0)
 
-- **GUI-only & `chat_only` behavior:** Because `chatgpt` is treated as a GUI-only client (and `chat_only` has no local terminal), multi-CLI spawning and cross-CLI plan review are skipped silently and `cli_auto_approve` cannot be enabled directly in chat. If you later resume that project in a local workspace with `npx praxloop run --agents codex,claude --auto-approve`, CLI `0.6.0` updates `client_name` and `client_environment` to `local_coding_agent` cleanly. In `chat_only` mode on `v2` projects, `submit_live_verification` also checks per-requirement `req_checks`.
+- **GUI-only & `chat_only` behavior:** Because `chatgpt` is treated as a GUI-only client (and `chat_only` has no local terminal), multi-CLI spawning and cross-CLI plan review are skipped silently and `cli_auto_approve` cannot be enabled directly in chat. If you later resume that project in a local workspace with `npx praxloop run --agents codex,claude --auto-approve`, CLI `0.7.0` updates `client_name` and `client_environment` to `local_coding_agent` cleanly. In `chat_only` mode on `v2` projects, `submit_live_verification` also checks per-requirement `req_checks`.
 - **Codex CLI in multi-CLI workflows:** On a local machine with OpenAI Codex CLI installed, `codex` is one of the 6 allowlisted CLIs (`claude`, `codex`, `cursor-agent`, `agy`, `gemini`, `opencode`). Worker templates invoke `codex exec` (using `--full-auto` only when `cli_auto_approve` is explicitly opted in, and `--sandbox read-only` during read-only `PHASE_1B_PLAN_REVIEW`).
 - **Mid-loop control:** Use `praxloop_resume` with optional `instructions`, `use`, `skip`, `rules`, or `routing` arguments to update an active project via `control_project`, or adjust settings from Owner Controls on `/p/:viewId`.

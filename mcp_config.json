@@ -1,7 +1,7 @@
 {
   "mcpServers": {
     "praxloop": {
-      "url": "https://praxloop.pro/mcp"
+      "serverUrl": "https://praxloop.pro/mcp"
     }
   }
 }

@@ -5,7 +5,7 @@ description: Run and manage Praxloop engineering loops over the hosted MCP serve
 
 # Praxloop Workflow Skill
 
-Praxloop (`https://praxloop.pro/mcp`, server `1.8.0`, CLI `0.6.0`) is a free, keyless remote MCP server that drives coding agents from discovery and planning through builds, live runtime verification, visual review, bug-fix loops, final audit, and optional continuous improvement cycles.
+Praxloop (`https://praxloop.pro/mcp`, server `1.9.0`, CLI `0.7.0`) is a free, keyless remote MCP server that drives coding agents from discovery and planning through builds, live runtime verification, visual review, bug-fix loops, final audit, and optional continuous improvement cycles.
 
 ## Core Principles & Hygiene
 
@@ -85,16 +85,16 @@ Standard phase progression:
 
 ### Start, Setup & Control (5)
 1. **`start_project`** (kickoff): Starts a project and detects `domain_pack` (`game_3d`, `game_2d`, `web_saas`, `bot_automation`, `backend_api`, `mobile_desktop`, `cli_library`, `general` for General Projects & Custom Workflows including video creation/editing, automation, data/ML, and custom pipelines).
-   - *Key fields:* `name`*, `goal`*, `domain_pack`, `client_environment` (`local_coding_agent`, `cloud_sandbox`, `chat_only`), `mode` (`full_autopilot`, `approve_blueprint`), `tech_stack`, `repo_files`, `client_name` (`claude_code`, `claude_desktop`, `cursor`, `antigravity`, `chatgpt`, `opencode`, `windsurf`, `other`), `saved_preferences`, `user_rules`, `model_routing`.
+   - *Key fields:* `name`*, `goal`*, `domain_pack`, `client_environment` (`local_coding_agent`, `cloud_sandbox`, `chat_only`), `mode` (`full_autopilot`, `approve_blueprint`), `tech_stack`, `repo_files`, `client_name` (`claude_code`, `claude_desktop`, `cursor`, `antigravity`, `chatgpt`, `opencode`, `windsurf`, `codex`, `gemini_cli`, `other`), `saved_preferences`, `user_rules`, `model_routing`.
 2. **`submit_setup`** (`AWAITING_USER_SETUP`): Records one user reply per turn to `mandatory_directive.setup_question`.
    - *Key fields:* `project_token`*, `question_id`*, `decision` (required for choice questions; optional for `free_text`), `skills_mode`, `research_depth`, `checkpoints_mode`, `rules`, `rule_packs`, `load_repo_rules`, `remove_rule_indices`, `replace_rules`, `detected_clis`, `enabled_clis`, `cli_role_mapping`, `model_routing`, `cli_auto_approve`.
 3. **`control_project`** (any phase): Mid-loop control (`continue`, `pause`, `skip`, `use`, `update_rules`, `update_routing`, `set_checkpoints`, `reset_task_lease`, `reset_setup`, `new_cycle`, `report_cooldown`, `clear_cooldown`).
    - *Key fields:* `project_token`*, `action`*, `features`, `reason`, `goal_update`, `rescan`, `rollback_to_sha`, `rollback_to_tag`, `rerun_prep`, `verbose_directive`, `client_name`, `client_environment`, `detected_clis`, `enabled_clis`, `cli_role_mapping`, `cli_auto_approve`, `rules`, `rule_packs`, `superseded_rule_ids`, `replace_rules`, `model_routing`, `checkpoints_mode`, `task_code`, `user_explicitly_requested`, `user_message_quote`, `cooldown_agent`, `cooldown_reset_at`, `cooldown_reason`, `failover_agent`.
    - *Guard:* `reset_setup`, or `pause`/`skip` of `infinite_loop` while Infinite Loop is active, requires `user_explicitly_requested: true` and a verbatim `user_message_quote` (2 to 500 chars). Core verification cannot be skipped. Updating `update_rules` supports `superseded_rule_ids` to replace older rules in-place and surfaces `PACK-*` conflict guidance. When resuming a GUI-created or `chat_only` project from `npx praxloop run` or a local coding CLI, `action: "use"` promotes `client_name` and `client_environment: "local_coding_agent"` while still blocking genuine GUI-only/chat-only callers from enabling `cli_auto_approve`.
 4. **`get_next_step`** (read-only, any phase): Returns current phase, `mandatory_directive`, `resume_brief`, and tracker card summary (`structuredContent.tracker`).
-   - *Key fields:* `project_token`*, `verbose_directive`.
+   - *Key fields:* `project_token`*, `verbose_directive`, `summary_only`.
 5. **`get_project_report`** (read-only, any phase): Returns full documents, milestones, requirements, bugs, visual review rounds, loop cycles, tasks, workers, and `live_dashboard_url`.
-   - *Key fields:* `project_token`*.
+   - *Key fields:* `project_token`*, `summary_only`.
 
 ### Discovery, Prep & Blueprint (4)
 6. **`submit_discovery`** (`PHASE_0_DISCOVERY`): Silently scans workspace files, `.praxloop/references/`, and `.praxloop-rules.md`/`.json`, without asking the user if docs exist.
@@ -173,6 +173,6 @@ When `infinite_loop` is active (`PHASE_4_LOOP_IMPROVEMENT` or Cycle 2+):
 
 For unattended runs and Infinite Loop endurance across rate limits, run `npx praxloop run --auto-approve` in the workspace:
 - Configures and rotates across all 6 allowlisted CLI binaries: `claude`, `codex`, `cursor-agent`, `agy`, `gemini`, `opencode`.
-- Supports client setup via `npx praxloop init` for `claude-code`, `claude-desktop`, `cursor`, `antigravity`, `codex`, `gemini`, `opencode`, and `windsurf`, verifying the live `POST https://praxloop.pro/mcp` handshake (`22` tools) and printing a 1-line starter prompt.
-- Supports GUI-to-CLI resume: `npx praxloop run` sends `User-Agent: praxloop-cli/0.6.0`, includes the host/primary CLI alongside `--agents` in `enabled_clis`, and promotes GUI-only / `chat_only` projects (`claude_desktop`, `chatgpt`) to `local_coding_agent` cleanly so `--auto-approve` and multi-CLI orchestration work without `override_error`.
+- Supports client setup via `npx praxloop init` for `claude-code`, `claude-desktop`, `cursor`, `vscode`, `antigravity`, `codex`, `gemini`, `opencode`, and `windsurf`, verifying the live `POST https://praxloop.pro/mcp` handshake (`22` tools) and printing a 1-line starter prompt.
+- Supports GUI-to-CLI resume: `npx praxloop run` sends `User-Agent: praxloop-cli/0.7.0`, includes the host/primary CLI alongside `--agents` in `enabled_clis`, requires explicit local opt-in (`--auto-approve`, `PRAXLOOP_AUTO_APPROVE=1`, or TTY confirmation) for skip-permission flags, and promotes GUI-only / `chat_only` projects (`claude_desktop`, `chatgpt`) to `local_coding_agent` cleanly so multi-CLI orchestration works without `override_error`.
 - On quota exhaustion, immediately fails over to the next configured CLI, sleeps with an OS wake-lock until the parsed reset timestamp (+ 60s buffer) if all CLIs are on cooldown, resumes automatically via `get_next_step`, and prints a clean Morning / Exit Summary on exit (without ever exposing `project_token`).

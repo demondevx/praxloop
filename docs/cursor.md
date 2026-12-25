@@ -68,7 +68,7 @@ npx praxloop status --live
 
 ---
 
-## Setup, Local Skills, and Multi-CLI (v1.8.0)
+## Setup, Local Skills, and Multi-CLI (v1.9.0)
 
 - **1-by-1 setup & local prefs:** New projects run a 1-by-1 setup interview (`Deny`, `Allow`, `Always allow`, `Always deny`). Persistent choices stay strictly local in `~/.praxloop-prefs.json` with no remote preference storage (manage locally with `npx praxloop prefs`).
 - **Local rules and skills:** Optional `.praxloop-rules.md` / `.praxloop-rules.json` files are loaded during discovery when allowed. During `PHASE_0B_PREP`, Cursor uses `.cursor/rules` and `~/.cursor/skills` for local skill discovery (when `infinite_loop` is active, selected skills auto-install without pausing for confirmation).

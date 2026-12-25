@@ -34,7 +34,7 @@ agy plugin install https://github.com/demondevx/praxloop
 
 ---
 
-## Option 2: `mcp-remote` Bridge
+## Option 3: `mcp-remote` Bridge
 
 If your environment requires a local stdio bridge:
 
@@ -64,7 +64,7 @@ If your environment requires a local stdio bridge:
 
 ---
 
-## Setup, Local Skills, and Multi-CLI (v1.8.0)
+## Setup, Local Skills, and Multi-CLI (v1.9.0)
 
 - **Server surface:** Refresh loads **22 tools**, **4 prompts** (`praxloop_build`, `praxloop_resume`, `praxloop_audit`, `praxloop_worker`), and **5 read-only resource templates**.
 - **1-by-1 setup & local prefs:** New projects ask optional setup questions one at a time (`Deny`, `Allow`, `Always allow`, `Always deny`). Saved preferences stay locally in `~/.praxloop-prefs.json` with zero remote storage (manage locally with `npx praxloop prefs`).

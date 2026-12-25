@@ -1,12 +1,15 @@
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import readline from 'node:readline/promises';
 import {
   assertNotSymlink,
   callMcpJsonRpc,
   detectCliBinaries,
   extractLoopEnvelopeFromMcpResult,
   findExecutableOnPath,
+  isClientConfiguredForCli,
   readPraxloopAnchor,
   redactSecrets,
   SUPPORTED_CLI_BINARIES,
@@ -99,6 +102,7 @@ export function extractServerStateFromEnvelope(envelope) {
     phase: typeof envelope?.phase === 'string' ? envelope.phase : null,
     loop_status: typeof envelope?.loop_status === 'string' ? envelope.loop_status : null,
     loop_iteration: typeof snap.loop_iteration === 'number' ? snap.loop_iteration : 0,
+    accepted_iteration: typeof snap.accepted_iteration === 'number' ? snap.accepted_iteration : null,
     improvement_cycle: typeof snap.improvement_cycle === 'number' ? snap.improvement_cycle : null,
     current_milestone: typeof snap.current_milestone === 'string' ? snap.current_milestone : null,
     enabled_clis: enabledClis,
@@ -520,18 +524,158 @@ function quoteCmdExeArg(arg) {
   const clean = String(arg ?? '')
     .replace(/[\r\n]+/g, ' ')
     .replace(/"/g, "'")
-    .replace(/%/g, '^%')
-    .replace(/!/g, '^!')
-    .replace(/(\\+)$/, '$1$1');
+    .replace(/(\\+)(?=%|$)/g, '$1$1')
+    .replace(/%/g, '"^%"');
   return `"${clean}"`;
 }
 
-function buildCmdExeCommandLine(cmdPath, args) {
-  const safeCmd = String(cmdPath ?? '').replace(/[\r\n"]/g, '');
+export function buildCmdExeCommandLine(cmdPath, args) {
+  const safeCmd = String(cmdPath ?? '')
+    .replace(/[\r\n"]/g, '')
+    .replace(/(\\+)(?=%|$)/g, '$1$1')
+    .replace(/%/g, '"^%"');
   const quotedCmd = `"${safeCmd}"`;
   const quotedArgs = args.map((a) => quoteCmdExeArg(a));
   const inner = [quotedCmd, ...quotedArgs].join(' ');
   return `"${inner}"`;
+}
+
+const GUARD_SHIM_SCRIPT = `'use strict';
+const { spawnSync } = require('node:child_process');
+const tool = process.argv[2];
+const args = process.argv.slice(3);
+
+function findFirstSubcommand(argv, valueFlags) {
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--') {
+      return argv[i + 1] || '';
+    }
+    if (a.startsWith('-')) {
+      if (valueFlags.has(a)) {
+        i += 1;
+      }
+      continue;
+    }
+    return a;
+  }
+  return '';
+}
+
+if (tool === 'gh') {
+  process.stderr.write('[praxloop guard] Blocked unattended "gh" execution.\\n');
+  process.exit(126);
+}
+
+if (tool === 'git') {
+  const gitValFlags = new Set([
+    '-C',
+    '-c',
+    '--git-dir',
+    '--work-tree',
+    '--namespace',
+    '--super-prefix',
+    '--exec-path',
+    '--config-env',
+  ]);
+  const sub = findFirstSubcommand(args, gitValFlags).toLowerCase();
+  if (sub === 'push') {
+    process.stderr.write('[praxloop guard] Blocked unattended "git push" execution.\\n');
+    process.exit(126);
+  }
+  const realGit = process.env.PRAXLOOP_REAL_GIT || 'git';
+  const res = spawnSync(realGit, args, { stdio: 'inherit', shell: false });
+  if (res.error) {
+    process.stderr.write(res.error.message + '\\n');
+    process.exit(127);
+  }
+  process.exit(res.status ?? 1);
+}
+
+if (tool === 'npm' || tool === 'cargo') {
+  const valFlags = new Set([
+    '-w',
+    '--workspace',
+    '--cache',
+    '--prefix',
+    '-C',
+    '--manifest-path',
+    '--registry',
+    '--userconfig',
+  ]);
+  const sub = findFirstSubcommand(args, valFlags).toLowerCase();
+  if (sub === 'publish') {
+    process.stderr.write('[praxloop guard] Blocked unattended "' + tool + ' publish" execution.\\n');
+    process.exit(126);
+  }
+  const envKey = tool === 'npm' ? 'PRAXLOOP_REAL_NPM' : 'PRAXLOOP_REAL_CARGO';
+  const realBin = process.env[envKey] || tool;
+  const useCmd = process.platform === 'win32' && /\\.(cmd|bat)$/i.test(realBin);
+  const res = useCmd
+    ? spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/v:off', '/c', realBin, ...args], { stdio: 'inherit', shell: false })
+    : spawnSync(realBin, args, { stdio: 'inherit', shell: false });
+  if (res.error) {
+    process.stderr.write(res.error.message + '\\n');
+    process.exit(127);
+  }
+  process.exit(res.status ?? 1);
+}
+
+process.exit(126);
+`;
+
+export function createUnsafeCommandShimDir({
+  env = process.env,
+  platform = process.platform,
+  tmpRoot = os.tmpdir(),
+} = {}) {
+  const shimDir = fs.mkdtempSync(path.join(tmpRoot, 'praxloop-guard-'));
+  const guardPath = path.join(shimDir, 'guard.cjs');
+  fs.writeFileSync(guardPath, GUARD_SHIM_SCRIPT, { encoding: 'utf8', mode: 0o600 });
+
+  const realBins = {
+    PRAXLOOP_REAL_GIT: findExecutableOnPath('git', env, platform) || '',
+    PRAXLOOP_REAL_NPM: findExecutableOnPath('npm', env, platform) || '',
+    PRAXLOOP_REAL_CARGO: findExecutableOnPath('cargo', env, platform) || '',
+  };
+
+  for (const tool of ['gh', 'git', 'npm', 'cargo']) {
+    const posixShim = path.join(shimDir, tool);
+    const posixBody = `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(guardPath)} ${tool} "$@"\n`;
+    fs.writeFileSync(posixShim, posixBody, { encoding: 'utf8', mode: 0o755 });
+
+    if (platform === 'win32') {
+      const cmdShim = path.join(shimDir, `${tool}.cmd`);
+      const cmdBody = `@ECHO off\r\n"${process.execPath}" "${guardPath}" ${tool} %*\r\n`;
+      fs.writeFileSync(cmdShim, cmdBody, { encoding: 'utf8' });
+    }
+  }
+
+  return {
+    shimDir,
+    realBins,
+    applyToEnv(targetEnv = process.env) {
+      const baseEnv = { ...targetEnv };
+      for (const [k, v] of Object.entries(realBins)) {
+        if (v) baseEnv[k] = v;
+      }
+      const existingPath = baseEnv.PATH || baseEnv.Path || '';
+      const nextPath = existingPath ? `${shimDir}${path.delimiter}${existingPath}` : shimDir;
+      baseEnv.PATH = nextPath;
+      if (platform === 'win32' && 'Path' in baseEnv) {
+        baseEnv.Path = nextPath;
+      }
+      baseEnv.PRAXLOOP_SUPERVISOR_UNSAFE_BLOCK = '1';
+      return baseEnv;
+    },
+    cleanup() {
+      try {
+        fs.rmSync(shimDir, { recursive: true, force: true });
+      } catch {
+        // Best-effort cleanup
+      }
+    },
+  };
 }
 
 export function buildSupervisorPrompt(envelope) {
@@ -549,7 +693,14 @@ export function buildSupervisorPrompt(envelope) {
 
 export function buildAgentSpawnSpec(
   cli,
-  { prompt, autoApprove = false, resolvedPath = null, env = process.env, platform = process.platform } = {}
+  {
+    prompt,
+    autoApprove = false,
+    resolvedPath = null,
+    env = process.env,
+    platform = process.platform,
+    shimHelper = null,
+  } = {}
 ) {
   const safePrompt = normalizePromptSingleLine(prompt);
   let cliArgs;
@@ -564,13 +715,17 @@ export function buildAgentSpawnSpec(
       ];
       break;
     case 'codex':
-      cliArgs = ['exec', ...(autoApprove ? ['--full-auto'] : []), safePrompt];
+      cliArgs = [
+        'exec',
+        ...(autoApprove ? ['--full-auto'] : []),
+        '--sandbox',
+        'workspace-write',
+        safePrompt,
+      ];
       break;
     case 'cursor-agent':
       cliArgs = [
-        '--force',
-        '--approve-mcps',
-        ...(autoApprove ? ['--trust'] : []),
+        ...(autoApprove ? ['--force', '--approve-mcps', '--trust'] : []),
         '-p',
         safePrompt,
       ];
@@ -588,6 +743,7 @@ export function buildAgentSpawnSpec(
       throw new Error(`Unsupported CLI agent "${cli}".`);
   }
 
+  const spawnEnv = shimHelper ? shimHelper.applyToEnv(env) : { ...env, PRAXLOOP_SUPERVISOR_UNSAFE_BLOCK: '1' };
   const targetPath = resolvedPath || findExecutableOnPath(cli, env, platform) || cli;
   if (platform === 'win32' && /\.(cmd|bat)$/i.test(targetPath)) {
     const unwrapped = unwrapWindowsCmdShim(targetPath, env);
@@ -595,11 +751,11 @@ export function buildAgentSpawnSpec(
       return {
         cli,
         command: unwrapped.command,
-        args: ['/d', '/s', '/c', buildCmdExeCommandLine(targetPath, cliArgs)],
+        args: ['/d', '/v:off', '/s', '/c', buildCmdExeCommandLine(targetPath, cliArgs)],
         unwrappedShim: false,
         shell: false,
         windowsVerbatimArguments: true,
-        env: { ...env, PRAXLOOP_SUPERVISOR_UNSAFE_BLOCK: '1' },
+        env: spawnEnv,
       };
     }
     return {
@@ -609,7 +765,7 @@ export function buildAgentSpawnSpec(
       unwrappedShim: true,
       shell: false,
       windowsVerbatimArguments: false,
-      env: { ...env, PRAXLOOP_SUPERVISOR_UNSAFE_BLOCK: '1' },
+      env: spawnEnv,
     };
   }
 
@@ -620,7 +776,7 @@ export function buildAgentSpawnSpec(
     unwrappedShim: false,
     shell: false,
     windowsVerbatimArguments: false,
-    env: { ...env, PRAXLOOP_SUPERVISOR_UNSAFE_BLOCK: '1' },
+    env: spawnEnv,
   };
 }
 
@@ -688,7 +844,7 @@ async function fetchLiveEnvelope(endpoint, projectToken, { fetchImpl }) {
         method: 'tools/call',
         params: {
           name: 'get_project_report',
-          arguments: { project_token: projectToken },
+          arguments: { project_token: projectToken, summary_only: true },
         },
       },
       { fetchImpl, timeoutMs: 10_000 }
@@ -703,7 +859,7 @@ async function fetchLiveEnvelope(endpoint, projectToken, { fetchImpl }) {
         method: 'tools/call',
         params: {
           name: 'get_next_step',
-          arguments: { project_token: projectToken },
+          arguments: { project_token: projectToken, summary_only: true },
         },
       },
       { fetchImpl, timeoutMs: 10_000 }
@@ -768,7 +924,7 @@ export async function reportRunnerCooldown(
   }
 }
 
-export function acquireWakeLock({ platform = process.platform, spawnImpl = spawn } = {}) {
+export function acquireWakeLock({ platform = process.platform, spawnImpl = spawn, spawnSyncImpl = spawnSync } = {}) {
   let child = null;
   try {
     if (platform === 'win32') {
@@ -816,7 +972,7 @@ export function acquireWakeLock({ platform = process.platform, spawnImpl = spawn
       if (!child) return;
       try {
         if (platform === 'win32' && child.pid) {
-          spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
+          spawnSyncImpl('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
             stdio: 'ignore',
             shell: false,
           });
@@ -827,6 +983,111 @@ export function acquireWakeLock({ platform = process.platform, spawnImpl = spawn
         // Ignore already-exited wake lock process
       }
       child = null;
+    },
+  };
+}
+
+export function createWakeLockManager({ platform = process.platform, spawnImpl = spawn, spawnSyncImpl = spawnSync } = {}) {
+  let psChild = null;
+  let psFailed = false;
+  let currentHandle = null;
+
+  const ensureWindowsHelper = () => {
+    if (psChild && !psChild.killed && psChild.stdin && !psChild.stdin.destroyed) {
+      return psChild;
+    }
+    if (psFailed) return null;
+    const psLoopScript = [
+      'Add-Type -TypeDefinition @"',
+      'using System;',
+      'using System.Runtime.InteropServices;',
+      'public static class PraxloopPower {',
+      '  [DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint esFlags);',
+      '}',
+      '"@',
+      'while ($line = [Console]::In.ReadLine()) {',
+      '  if ($line -eq "LOCK") { [PraxloopPower]::SetThreadExecutionState(0x80000001) | Out-Null }',
+      '  elseif ($line -eq "UNLOCK") { [PraxloopPower]::SetThreadExecutionState(0x80000000) | Out-Null }',
+      '  elseif ($line -eq "EXIT") { break }',
+      '}',
+    ].join('\n');
+    try {
+      const child = spawnImpl(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-Command', psLoopScript],
+        { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true, shell: false }
+      );
+      child?.on?.('error', () => {
+        psFailed = true;
+        psChild = null;
+      });
+      child?.on?.('exit', () => {
+        if (psChild === child) psChild = null;
+      });
+      psChild = child;
+      return psChild;
+    } catch {
+      psFailed = true;
+      return null;
+    }
+  };
+
+  return {
+    acquire() {
+      if (platform !== 'win32') {
+        currentHandle = acquireWakeLock({ platform, spawnImpl, spawnSyncImpl });
+        return currentHandle;
+      }
+      const child = ensureWindowsHelper();
+      let lockActive = false;
+      try {
+        if (child?.stdin && !child.stdin.destroyed) {
+          child.stdin.write('LOCK\n');
+          lockActive = true;
+        }
+      } catch {
+        lockActive = false;
+      }
+      let released = false;
+      currentHandle = {
+        active: lockActive,
+        release() {
+          if (released) return;
+          released = true;
+          try {
+            if (psChild?.stdin && !psChild.stdin.destroyed) {
+              psChild.stdin.write('UNLOCK\n');
+            }
+          } catch {
+            // Ignore closed pipe
+          }
+        },
+      };
+      return currentHandle;
+    },
+    shutdown() {
+      if (currentHandle) {
+        currentHandle.release();
+        currentHandle = null;
+      }
+      if (psChild) {
+        try {
+          if (psChild.stdin && !psChild.stdin.destroyed) {
+            psChild.stdin.end('EXIT\n');
+          }
+          if (psChild.pid) {
+            spawnSyncImpl('taskkill', ['/PID', String(psChild.pid), '/T', '/F'], {
+              stdio: 'ignore',
+              shell: false,
+            });
+          } else {
+            psChild.kill?.('SIGTERM');
+          }
+        } catch {
+          // Ignore already exited
+        }
+        psChild = null;
+      }
     },
   };
 }
@@ -1183,6 +1444,8 @@ export function renderStatusPanel(state = {}, { color = true, secretTokens = [] 
   };
 }
 
+export const PANEL_WRITE_THROTTLE_MS = 65;
+
 export function createAnsiStatusPanel({
   stdout,
   getState,
@@ -1190,12 +1453,15 @@ export function createAnsiStatusPanel({
   env = process.env,
   secretTokens = [],
   refreshMs = PANEL_REFRESH_MS,
+  writeThrottleMs = PANEL_WRITE_THROTTLE_MS,
 } = {}) {
   const color = !env?.NO_COLOR;
   let renderedLines = 0;
   let started = false;
   let closed = false;
   let timer = null;
+  let pendingRedrawTimer = null;
+  let lastDrawAt = 0;
 
   const erase = () => {
     if (renderedLines > 0) {
@@ -1205,12 +1471,36 @@ export function createAnsiStatusPanel({
   };
 
   const draw = () => {
+    if (pendingRedrawTimer) {
+      clearTimeout(pendingRedrawTimer);
+      pendingRedrawTimer = null;
+    }
     const panel = renderStatusPanel(
       { ...getState(), nowMs: now(), columns: stdout.columns || 76 },
       { color, secretTokens }
     );
     stdout.write(panel.text);
     renderedLines = panel.lineCount;
+    lastDrawAt = Date.now();
+  };
+
+  const scheduleRedraw = () => {
+    if (closed || !started) return;
+    const elapsed = Date.now() - lastDrawAt;
+    if (writeThrottleMs <= 0 || elapsed >= writeThrottleMs) {
+      draw();
+      return;
+    }
+    if (!pendingRedrawTimer) {
+      const waitMs = Math.max(1, writeThrottleMs - elapsed);
+      pendingRedrawTimer = setTimeout(() => {
+        pendingRedrawTimer = null;
+        if (closed || !started) return;
+        erase();
+        draw();
+      }, waitMs);
+      pendingRedrawTimer.unref?.();
+    }
   };
 
   return {
@@ -1242,7 +1532,7 @@ export function createAnsiStatusPanel({
       }
       erase();
       stream.write(safe.endsWith('\n') ? safe : `${safe}\n`);
-      draw();
+      scheduleRedraw();
     },
     finish() {
       if (closed) return;
@@ -1250,6 +1540,10 @@ export function createAnsiStatusPanel({
       if (timer) {
         clearInterval(timer);
         timer = null;
+      }
+      if (pendingRedrawTimer) {
+        clearTimeout(pendingRedrawTimer);
+        pendingRedrawTimer = null;
       }
       if (started) {
         erase();
@@ -1376,6 +1670,10 @@ export function mapCliBinaryToClientName(cliBinary) {
       return 'antigravity';
     case 'opencode':
       return 'opencode';
+    case 'codex':
+      return 'codex';
+    case 'gemini':
+      return 'gemini_cli';
     default:
       return 'other';
   }
@@ -1391,9 +1689,38 @@ export function mapClientNameToCliBinary(clientName) {
       return 'agy';
     case 'opencode':
       return 'opencode';
+    case 'codex':
+      return 'codex';
+    case 'gemini_cli':
+      return 'gemini';
+    case 'windsurf':
+      return 'claude';
     default:
       return null;
   }
+}
+
+export function createBoundedTailBuffer(maxChars = 65_536) {
+  const chunks = [];
+  let totalLen = 0;
+
+  return {
+    push(chunk) {
+      const str = typeof chunk === 'string' ? chunk : String(chunk ?? '');
+      if (!str) return;
+      chunks.push(str);
+      totalLen += str.length;
+      while (chunks.length > 1 && totalLen - chunks[0].length >= maxChars) {
+        totalLen -= chunks[0].length;
+        chunks.shift();
+      }
+    },
+    toString() {
+      if (chunks.length === 0) return '';
+      const joined = chunks.length === 1 ? chunks[0] : chunks.join('');
+      return joined.length > maxChars ? joined.slice(-maxChars) : joined;
+    },
+  };
 }
 
 export async function applyRunOverrides({ anchor, flags = {}, serverState = {}, detectedBins = {}, fetchImpl }) {
@@ -1535,8 +1862,28 @@ export async function applyRunOverrides({ anchor, flags = {}, serverState = {}, 
   return latestEnvelope;
 }
 
+async function promptAutoApproveConfirm({ stdin, stdout }) {
+  if (!stdin || stdin.readableEnded) return false;
+  const rl = readline.createInterface({ input: stdin, output: stdout });
+  try {
+    const answer = (
+      await rl.question(
+        'Server state has cli_auto_approve=true. Enable local skip-permission flags for child CLIs? (y/N): '
+      )
+    )
+      .trim()
+      .toLowerCase();
+    return answer === 'y' || answer === 'yes';
+  } catch {
+    return false;
+  } finally {
+    rl.close();
+  }
+}
+
 export async function runSupervisorCommand({
   projectDir,
+  homeDir = os.homedir(),
   flags,
   env = process.env,
   platform = process.platform,
@@ -1550,6 +1897,8 @@ export async function runSupervisorCommand({
   backoffMs = 1_000,
   zeroProgressBackoffsMs = [2_000, 5_000],
   signal = null,
+  interactive = false,
+  stdin = process.stdin,
   stdout = process.stdout,
   stderr = process.stderr,
 } = {}) {
@@ -1739,7 +2088,24 @@ export async function runSupervisorCommand({
     return 1;
   }
 
-  const autoApprove = flags.autoApprove ? true : Boolean(serverState.cli_auto_approve);
+  const localEnvAutoApprove = String(env?.PRAXLOOP_AUTO_APPROVE || '').trim() === '1';
+  let autoApprove = Boolean(flags.autoApprove || localEnvAutoApprove);
+  if (!autoApprove && serverState.cli_auto_approve) {
+    if (interactive && !flags.json) {
+      autoApprove = await promptAutoApproveConfirm({ stdin, stdout });
+      if (!autoApprove) {
+        emitEvent(
+          'auto_approve_declined',
+          'Server cli_auto_approve is true, but local opt-in was declined; keeping skip-permission flags OFF.'
+        );
+      }
+    } else {
+      emitEvent(
+        'auto_approve_ignored',
+        'Warning: server state has cli_auto_approve=true, but local opt-in (--auto-approve or PRAXLOOP_AUTO_APPROVE=1) is required; keeping skip-permission flags OFF.'
+      );
+    }
+  }
 
   if (flags.dryRun) {
     const primaryCli = agentOrder.find((c) => Boolean(detectedBins[c])) || agentOrder[0];
@@ -1794,6 +2160,15 @@ export async function runSupervisorCommand({
   let shuttingDown = false;
   let activeChild = null;
   let activeWakeLock = null;
+  const wakeLockManager = keepAwake
+    ? createWakeLockManager({ platform, spawnImpl, spawnSyncImpl })
+    : null;
+  let shimHelper = null;
+  try {
+    shimHelper = createUnsafeCommandShimDir({ env, platform });
+  } catch {
+    shimHelper = null;
+  }
 
   const handleShutdown = () => {
     if (shuttingDown) return;
@@ -1807,6 +2182,7 @@ export async function runSupervisorCommand({
       activeWakeLock.release();
       activeWakeLock = null;
     }
+    wakeLockManager?.shutdown?.();
   };
 
   const onSigInt = () => handleShutdown();
@@ -1822,6 +2198,7 @@ export async function runSupervisorCommand({
 
   const cooldownUntilByAgent = new Map();
   const locallyMissingAgents = new Set();
+  const warnedUnconfiguredClis = new Set();
   let consecutiveFailures = 0;
   let consecutiveZeroProgress = 0;
   let cooldownReported = false;
@@ -1840,6 +2217,7 @@ export async function runSupervisorCommand({
       now,
       secretTokens: [secretToken],
       refreshMs: panelRefreshMs,
+      writeThrottleMs: panelRefreshMs === 0 ? 0 : PANEL_WRITE_THROTTLE_MS,
       getState: () => ({
         projectName: serverState.project_name || anchor.view_id || path.basename(projectDir),
         viewId: anchor.view_id,
@@ -1873,10 +2251,6 @@ export async function runSupervisorCommand({
   try {
     while (!shuttingDown) {
       if (hasStopSentinel(projectDir)) {
-        if (cooldownReported) {
-          await reportRunnerCooldown(anchor, { active: false }, { fetchImpl });
-          cooldownReported = false;
-        }
         activeAgent = null;
         statusText = 'Stopped via .praxloop/stop';
         emitEvent('stopped', 'Stopped cleanly via .praxloop/stop sentinel.');
@@ -1892,8 +2266,8 @@ export async function runSupervisorCommand({
         }
       }
 
-      // Pick first configured agent that exists locally and is not on cooldown
-      let chosenAgent = null;
+      // Pick first ready agent that exists locally and is not on cooldown, preferring MCP-configured CLIs
+      const readyCandidates = [];
       for (const candidate of agentOrder) {
         if (locallyMissingAgents.has(candidate)) continue;
         const binPath = detectedBins[candidate] ?? findExecutableOnPath(candidate, env, platform);
@@ -1908,8 +2282,26 @@ export async function runSupervisorCommand({
         detectedBins[candidate] = binPath;
         const cooldownUntil = cooldownUntilByAgent.get(candidate) ?? 0;
         if (cooldownUntil <= nowMs) {
-          chosenAgent = candidate;
-          break;
+          const cfgCheck = isClientConfiguredForCli(candidate, {
+            projectDir,
+            homeDir,
+            platform,
+            env,
+          });
+          readyCandidates.push({ cli: candidate, configured: cfgCheck.configured, clientId: cfgCheck.clientId });
+        }
+      }
+
+      let chosenAgent = null;
+      if (readyCandidates.length > 0) {
+        const preferred = readyCandidates.find((c) => c.configured) || readyCandidates[0];
+        chosenAgent = preferred.cli;
+        if (!preferred.configured && preferred.clientId && lastSpawnedAgent !== null && !warnedUnconfiguredClis.has(chosenAgent)) {
+          warnedUnconfiguredClis.add(chosenAgent);
+          emitEvent(
+            'config_warning',
+            `Warning: Praxloop MCP is not configured for fallback CLI "${chosenAgent}". Run "npx praxloop init --client ${preferred.clientId}" to configure it.`
+          );
         }
       }
 
@@ -1956,8 +2348,8 @@ export async function runSupervisorCommand({
         );
         cooldownReported = true;
 
-        if (keepAwake) {
-          activeWakeLock = acquireWakeLock({ platform, spawnImpl });
+        if (keepAwake && wakeLockManager) {
+          activeWakeLock = wakeLockManager.acquire();
         }
 
         activeAgent = null;
@@ -1970,14 +2362,15 @@ export async function runSupervisorCommand({
           `All configured agents on cooldown (${sleepAgent}). Sleeping until ${resetAtIso} (keep_awake=${keepAwake}).`,
           { agent: sleepAgent, reset_at: resetAtIso, keep_awake: keepAwake }
         );
-        panelView?.refresh();
 
-        let lastPollMs = now();
+        let lastPollMs = nowMs;
         let stopRequestedDuringSleep = false;
         let sleepExitCode = 0;
         let sleepExitReason = null;
         while (!shuttingDown && now() < wakeAtMs) {
-          panelView?.refresh();
+          if (panelRefreshMs <= 0) {
+            panelView?.refresh();
+          }
           if (hasStopSentinel(projectDir)) {
             stopRequestedDuringSleep = true;
             sleepExitCode = 0;
@@ -2058,6 +2451,9 @@ export async function runSupervisorCommand({
 
       const prevPhase = serverState.phase;
       const prevIteration = serverState.loop_iteration;
+      const prevAcceptedIteration = serverState.accepted_iteration;
+      const prevMilestonesPassed = serverState.milestones_passed;
+      const prevVerifiedReqs = serverState.verified_reqs;
       const prompt = buildSupervisorPrompt(envelope);
       const spec = buildAgentSpawnSpec(chosenAgent, {
         prompt,
@@ -2065,6 +2461,7 @@ export async function runSupervisorCommand({
         resolvedPath: detectedBins[chosenAgent],
         env,
         platform,
+        shimHelper,
       });
 
       activeAgent = chosenAgent;
@@ -2106,19 +2503,17 @@ export async function runSupervisorCommand({
           });
           activeChild = child;
 
-          let outBuf = '';
-          let errBuf = '';
+          const outRing = createBoundedTailBuffer(65_536);
+          const errRing = createBoundedTailBuffer(65_536);
           const stdoutRedactor = createStreamRedactor(secretToken, (text) => {
-            outBuf += text;
-            if (outBuf.length > 65_536) outBuf = outBuf.slice(-65_536);
+            outRing.push(text);
             if (!logHandle.stream.destroyed) logHandle.stream.write(text);
             if (flags.json) stderr.write(text);
             else if (panelView && !panelView.closed) panelView.writeAbove(text, stdout);
             else stdout.write(text);
           });
           const stderrRedactor = createStreamRedactor(secretToken, (text) => {
-            errBuf += text;
-            if (errBuf.length > 65_536) errBuf = errBuf.slice(-65_536);
+            errRing.push(text);
             if (!logHandle.stream.destroyed) logHandle.stream.write(text);
             if (panelView && !panelView.closed) panelView.writeAbove(text, stderr);
             else stderr.write(text);
@@ -2135,8 +2530,8 @@ export async function runSupervisorCommand({
             activeChild = null;
             resolve({
               exitCode: 1,
-              stdout: outBuf,
-              stderr: errBuf,
+              stdout: outRing.toString(),
+              stderr: errRing.toString(),
               errorCode: err?.code || 'SPAWN_ERROR',
               errorMessage: err?.message || String(err),
             });
@@ -2147,8 +2542,8 @@ export async function runSupervisorCommand({
             activeChild = null;
             resolve({
               exitCode: typeof code === 'number' ? code : 1,
-              stdout: outBuf,
-              stderr: errBuf,
+              stdout: outRing.toString(),
+              stderr: errRing.toString(),
               errorCode: null,
               errorMessage: null,
             });
@@ -2171,10 +2566,6 @@ export async function runSupervisorCommand({
       activeAgent = null;
 
       if (shuttingDown) {
-        if (cooldownReported) {
-          await reportRunnerCooldown(anchor, { active: false }, { fetchImpl });
-          cooldownReported = false;
-        }
         statusText = 'Stopped';
         finalExitCode = 0;
         finalExitReason = 'shutdown';
@@ -2192,10 +2583,12 @@ export async function runSupervisorCommand({
       }
 
       // Check Praxloop server state first after run
+      let pollSucceeded = false;
       try {
         envelope = await fetchLiveEnvelope(anchor.endpoint, secretToken, { fetchImpl });
         serverState = extractServerStateFromEnvelope(envelope);
         recordTelemetryState(telemetry, serverState);
+        pollSucceeded = true;
       } catch (err) {
         emitEvent(
           'poll_error',
@@ -2203,30 +2596,36 @@ export async function runSupervisorCommand({
         );
       }
 
+      const iterAdvanced =
+        prevAcceptedIteration !== null && serverState.accepted_iteration !== null
+          ? serverState.accepted_iteration !== prevAcceptedIteration
+          : serverState.loop_iteration !== prevIteration;
       const madeProgress =
-        serverState.phase !== prevPhase || serverState.loop_iteration !== prevIteration;
+        pollSucceeded &&
+        (serverState.phase !== prevPhase ||
+          iterAdvanced ||
+          serverState.milestones_passed !== prevMilestonesPassed ||
+          serverState.verified_reqs !== prevVerifiedReqs);
       if (madeProgress) {
         consecutiveFailures = 0;
         consecutiveZeroProgress = 0;
       }
 
       // 1. Check completion / user-input / paused exit conditions first
-      const exitCheck = shouldExitSupervisor(envelope, {
-        stopFileExists: hasStopSentinel(projectDir),
-      });
-      if (exitCheck.exit) {
-        if (cooldownReported) {
-          await reportRunnerCooldown(anchor, { active: false }, { fetchImpl });
-          cooldownReported = false;
+      if (pollSucceeded) {
+        const exitCheck = shouldExitSupervisor(envelope, {
+          stopFileExists: hasStopSentinel(projectDir),
+        });
+        if (exitCheck.exit) {
+          statusText =
+            exitCheck.reason === 'PRODUCTION_COMPLETE'
+              ? 'Build verified (PRODUCTION_COMPLETE)'
+              : `Exited (${exitCheck.reason})`;
+          emitEvent(exitCheck.reason, exitCheck.message, { phase: serverState.phase });
+          finalExitCode = exitCheck.code;
+          finalExitReason = exitCheck.reason;
+          break;
         }
-        statusText =
-          exitCheck.reason === 'PRODUCTION_COMPLETE'
-            ? 'Build verified (PRODUCTION_COMPLETE)'
-            : `Exited (${exitCheck.reason})`;
-        emitEvent(exitCheck.reason, exitCheck.message, { phase: serverState.phase });
-        finalExitCode = exitCheck.code;
-        finalExitReason = exitCheck.reason;
-        break;
       }
 
       // 2. Check rate limit signal (with false-positive guard on long exit-0 outputs)
@@ -2241,13 +2640,34 @@ export async function runSupervisorCommand({
         const resetInfo = parseResetTimestamp(combined, { nowMs: now(), retryMinutes });
         cooldownUntilByAgent.set(chosenAgent, resetInfo.resetAtMs);
 
-        const nextFailover = agentOrder.find(
+        const failoverCandidates = agentOrder.filter(
           (c) =>
             c !== chosenAgent &&
             !locallyMissingAgents.has(c) &&
             (detectedBins[c] ?? findExecutableOnPath(c, env, platform)) &&
             (cooldownUntilByAgent.get(c) ?? 0) <= now()
         );
+        let nextFailover = null;
+        if (failoverCandidates.length > 0) {
+          const checkedFailovers = failoverCandidates.map((c) => {
+            const cfgCheck = isClientConfiguredForCli(c, {
+              projectDir,
+              homeDir,
+              platform,
+              env,
+            });
+            return { cli: c, configured: cfgCheck.configured, clientId: cfgCheck.clientId };
+          });
+          const chosenFailover = checkedFailovers.find((c) => c.configured) || checkedFailovers[0];
+          nextFailover = chosenFailover.cli;
+          if (!chosenFailover.configured && chosenFailover.clientId && !warnedUnconfiguredClis.has(nextFailover)) {
+            warnedUnconfiguredClis.add(nextFailover);
+            emitEvent(
+              'config_warning',
+              `Warning: Praxloop MCP is not configured for fallback CLI "${nextFailover}". Run "npx praxloop init --client ${chosenFailover.clientId}" to configure it.`
+            );
+          }
+        }
 
         if (nextFailover) {
           statusText = `Failover ${chosenAgent} -> ${nextFailover}`;
@@ -2321,13 +2741,19 @@ export async function runSupervisorCommand({
         continue;
       }
 
-      // 5. Exit 0 while MUST_CONTINUE: if no progress was made, guard against spin loops
+      // 5. Exit 0 while MUST_CONTINUE: if no progress was made, guard against spin loops (only when poll succeeded)
+      if (!pollSucceeded) {
+        statusText = `Poll retry after ${chosenAgent} exit`;
+        await sleepTick(backoffMs, controller.signal);
+        continue;
+      }
+
       if (!madeProgress) {
         consecutiveZeroProgress += 1;
         statusText = `Zero-progress ${consecutiveZeroProgress}/${maxFailures} (${chosenAgent})`;
         emitEvent(
           'zero_progress',
-          `${chosenAgent} exited 0 without advancing phase or loop_iteration (${consecutiveZeroProgress}/${maxFailures}).`,
+          `${chosenAgent} exited 0 without advancing phase or accepted_iteration (${consecutiveZeroProgress}/${maxFailures}).`,
           { agent: chosenAgent, consecutive_zero_progress: consecutiveZeroProgress }
         );
         if (consecutiveZeroProgress >= maxFailures) {
@@ -2364,6 +2790,16 @@ export async function runSupervisorCommand({
     if (activeWakeLock) {
       activeWakeLock.release();
       activeWakeLock = null;
+    }
+    wakeLockManager?.shutdown?.();
+    shimHelper?.cleanup?.();
+    if (cooldownReported) {
+      try {
+        await reportRunnerCooldown(anchor, { active: false }, { fetchImpl });
+      } catch {
+        // Best-effort cooldown clear on exit
+      }
+      cooldownReported = false;
     }
     if (panelView) {
       panelView.finish();

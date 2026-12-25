@@ -14,11 +14,17 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Typecheck and syntax check CLI
+        run: npm --prefix cli run typecheck
+      - name: Build check CLI
+        run: npm --prefix cli run build
       - name: Run CLI tests
-        run: node --test cli/test/cli.test.mjs
-      - name: Validate package metadata
+        run: npm --prefix cli test
+      - name: Verify repository hygiene and manifest parity
+        run: node scripts/verify-repo-hygiene.mjs
+      - name: Validate package metadata without mutating working tree
         working-directory: cli
-        run: npm pkg fix
+        run: npm pkg fix && git diff --exit-code -- package.json
       - name: Dry-run npm publish
         working-directory: cli
         run: npm publish --dry-run --access public

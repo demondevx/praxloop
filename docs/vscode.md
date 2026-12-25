@@ -15,9 +15,15 @@ VS Code opens an install confirmation prompt showing the remote HTTP endpoint `h
 
 ---
 
-## Option 2: Workspace `.vscode/mcp.json`
+## Option 2: Workspace `.vscode/mcp.json` (`npx praxloop init --client vscode`)
 
-Create `.vscode/mcp.json` in your repository root:
+Run the zero-dependency CLI to create or merge `.vscode/mcp.json` cleanly (with `.bak` backup, `.gitignore` hygiene, `.praxloop/references/`, and a live `22`-tool handshake check):
+
+```bash
+npx praxloop init --client vscode
+```
+
+Or create `.vscode/mcp.json` manually in your repository root:
 
 ```json
 {
@@ -61,7 +67,7 @@ Preview an interactive read-only tracker before running a build at [https://prax
 
 Because Praxloop stores your project anchor in a single flat `.praxloop.json` file (remember to add `.praxloop.json`, `.praxloop-old*.json`, and `.praxloop/` to `.gitignore`), you can switch directly between VS Code, Claude Code, Cursor, Antigravity, OpenCode, Windsurf, Codex, and Gemini CLI at any time.
 
-To run unattended across quota resets with multi-CLI failover, the live terminal status box, and a clean Morning / Exit Summary (`0.6.0`):
+To run unattended across quota resets with multi-CLI failover, the live terminal status box, and a clean Morning / Exit Summary (`0.7.0`):
 
 ```bash
 npx praxloop run --auto-approve
@@ -72,7 +78,7 @@ Use `--plain` to disable the live ANSI status box when logging to plain output, 
 
 ---
 
-## Setup, Local Rules, and Preferences (v1.8.0)
+## Setup, Local Rules, and Preferences (v1.9.0)
 
 - **Server surface:** Connects to **22 tools**, **4 prompts** (`praxloop_build`, `praxloop_resume`, `praxloop_audit`, `praxloop_worker`), **5 read-only resource templates**, and `ui://praxloop/tracker.html`.
 - **1-by-1 setup & local prefs:** New projects run a 1-by-1 setup interview (`Deny`, `Allow`, `Always allow`, `Always deny`). Persistent choices save locally in `~/.praxloop-prefs.json` with zero remote storage (manage locally with `npx praxloop prefs`).

@@ -101,7 +101,7 @@ When Claude Code tries to end a turn:
 
 ---
 
-## Setup, Local Skills, and Multi-CLI (v1.8.0)
+## Setup, Local Skills, and Multi-CLI (v1.9.0)
 
 - **Server surface:** `claude mcp list` connects to **22 tools**, **4 prompts** (`praxloop_build`, `praxloop_resume`, `praxloop_audit`, `praxloop_worker`), and **5 read-only resource templates**.
 - **1-by-1 setup & local prefs:** On a new project, Praxloop asks optional setup questions one at a time (`Deny`, `Allow`, `Always allow`, `Always deny`). Choices marked `Always allow` or `Always deny` save locally in `~/.praxloop-prefs.json` with zero remote preference storage (manage locally with `npx praxloop prefs`).
